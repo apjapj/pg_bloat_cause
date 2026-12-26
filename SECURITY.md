@@ -4,10 +4,11 @@
 
 | Version | Supported | Why |
 |---|---|---|
-| 0.7.0 | **yes** | the current release; adds the statistics-based TOAST line and corrects the `min_dead_pct` default to 10 |
+| 0.7.1 | **yes** | the current release and the first on PGXN; no SQL change from 0.7.0 |
+| 0.7.0 | yes, by updating | adds the statistics-based TOAST line and corrects the `min_dead_pct` default to 10 |
 | 0.6.0 | yes, by updating | adds `bloat_cause_context()`, a read-only function from the statistics and catalogs |
 | 0.5.0 | yes, by updating | adds the `holder_query` opt-in; the 0.6.0 path adds one function and changes no existing object |
-| 0.4.1, 0.4.0, 0.3.1, 0.3, 0.2, 0.1 | yes, by updating | `ALTER EXTENSION pg_bloat_cause UPDATE` reaches 0.7.0 through 0.5.0 |
+| 0.4.1, 0.4.0, 0.3.1, 0.3, 0.2, 0.1 | yes, by updating | `ALTER EXTENSION pg_bloat_cause UPDATE` reaches 0.7.1 through 0.5.0 |
 
 Fixes are made on `main` and released as a new version. Released tags are not edited.
 
@@ -15,7 +16,7 @@ Fixes are made on `main` and released as a new version. Released tags are not ed
 
 **Do not open a public issue.** There are two ways to report privately, and either is fine.
 
-**By e-mail: linux.postgres+pg_bloat_cause@gmail.com.** This works today, and it keeps working: the
+**By e-mail: security@slonik.vip.** This works today, and it keeps working: the
 address does not depend on anything about this repository.
 
 **By GitHub:** the **Report a vulnerability** button, on this repository's Security tab, under

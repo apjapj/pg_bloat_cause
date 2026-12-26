@@ -2,7 +2,7 @@
 
 Short version of what CI runs and what it will not catch for you. `pg_lock_tree`'s
 CONTRIBUTING.md is the long version and is worth reading once; this file is what
-applies to a repository with 16 scenarios, 182 tests and seventeen release and update scripts.
+applies to a repository with 16 scenarios, 186 tests and nineteen release and update scripts.
 
 ## Make targets
 
@@ -118,6 +118,8 @@ reverse of the fix as `<id>.patch` with its `.meta` beside it; `defects/README.m
 1. Increment the version. The release script is `pg_bloat_cause--<new>.sql`, the `.control`
    `default_version` names it, and `DATA` lists it.
 2. Add the file to `scenarios/install-extension.sh`'s `FILES` list.
+   Point every `defects/*.patch` at the new release script, or `make defects` reports it as
+   could-not-run.
 3. Add a `CHANGELOG.md` entry. If it changes what a user sees, say what they will see
    differently.
 4. Update the README status line and any document that names the version. The lint
@@ -160,7 +162,7 @@ it, and a reader's eye catches it before anything else.
 
 ### Versions in prose
 
-CI runs every PostgreSQL version the matrix declares: 14, 15, 16, 17, 18 and 19rc1, all of
+CI runs every PostgreSQL version the matrix declares: 14, 15, 16, 17, 18 and 19.0, all of
 them, with no hole. Two kinds of sentence name versions, and they are not the same claim:
 
 - A document that states **current coverage** names the matrix range, `14 to 19`.

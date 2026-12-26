@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# scripts/check-uninstall.sh: the clean-drop contract for pg_bloat_cause, using ProbeKit v0.1.0.
+# scripts/check-uninstall.sh: the clean-drop contract for pg_bloat_cause, using the internal
+# snapshot kit (v0.1.0), an extension with snapshot(jsonb) and survivors(jsonb, text).
 #
-# Throwaway database, ProbeKit snapshot, a dependent view that must block the drop, DROP EXTENSION
+# Throwaway database, kit snapshot, a dependent view that must block the drop, DROP EXTENSION
 # with no CASCADE, then no extension-owned survivor and no history or alert table. Reinstall last.
-# Needs probekit.control and probekit--0.1.0.sql in the server's extension directory.
+# SNAPSHOT_KIT_EXT names the kit's extension, installed in the server's extension directory.
 set -euo pipefail
+kit=${SNAPSHOT_KIT_EXT:?set SNAPSHOT_KIT_EXT to the snapshot kit extension name}
 
 db="bloat_cause_uninstall_check_$$"
 cleanup() { dropdb --if-exists "$db" >/dev/null 2>&1 || true; }
@@ -13,8 +15,8 @@ trap cleanup EXIT
 createdb "$db"
 export PGDATABASE="$db"
 
-psql -X -q -v ON_ERROR_STOP=1 <<'SQL'
-CREATE EXTENSION probekit;
+psql -X -q -v ON_ERROR_STOP=1 -v kit="$kit" <<'SQL'
+CREATE EXTENSION :"kit";
 CREATE EXTENSION pg_bloat_cause;
 CREATE EXTENSION IF NOT EXISTS pgstattuple;
 
@@ -24,7 +26,7 @@ INSERT INTO bloat_cause_alert (channel, subject, severity, notify_count, dead_by
 VALUES ('uninstall_check', 'public.uninstall_x', 1, 1, 1);
 
 CREATE TABLE uninstall_before (doc jsonb);
-INSERT INTO uninstall_before SELECT probekit.snapshot('{"run":"uninstall-check"}'::jsonb);
+INSERT INTO uninstall_before SELECT :"kit".snapshot('{"run":"uninstall-check"}'::jsonb);
 SQL
 
 psql -X -q -v ON_ERROR_STOP=1 -c "CREATE VIEW uninstall_dependent AS SELECT * FROM bloat_cause;"
@@ -35,11 +37,12 @@ fi
 psql -X -q -v ON_ERROR_STOP=1 -c "DROP VIEW uninstall_dependent;"
 psql -X -q -v ON_ERROR_STOP=1 -c "DROP EXTENSION pg_bloat_cause;"
 
-psql -X -q -v ON_ERROR_STOP=1 <<'SQL'
+psql -X -q -v ON_ERROR_STOP=1 -v kit="$kit" <<'SQL'
+SELECT count(*) AS survivors FROM :"kit".survivors((SELECT doc FROM uninstall_before), 'pg_bloat_cause') \gset
+SELECT set_config('uninstall.survivors', :'survivors', false) \gset
 DO $check$
-DECLARE survivors int;
+DECLARE survivors int := current_setting('uninstall.survivors')::int;
 BEGIN
-  SELECT count(*) INTO survivors FROM probekit.survivors((SELECT doc FROM uninstall_before), 'pg_bloat_cause');
   IF survivors <> 0 THEN
     RAISE EXCEPTION 'extension-owned survivors after drop: %', survivors;
   END IF;

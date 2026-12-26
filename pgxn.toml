@@ -2,12 +2,30 @@
 #
 # Release fields (name, version, abstract, provides) come from the .control file and the tag.
 # These are the stable identity fields, reviewed once and reused by every release.
-maintainer = "Piotr <maintainer@slonik.vip>"
+maintainer = "Piotr Adamiak <maintainer@slonik.vip>"
 license = "postgresql"
 postgresql = "14.0.0"
+# PGXN release status, stated rather than left to the default. Stable, as for the sibling releases.
+release_status = "stable"
+# Shown in PGXN's tag cloud and used by its topic search.
+tags = ["bloat", "vacuum", "autovacuum", "monitoring", "administration", "diagnostics"]
 
 [resources]
 homepage = "https://github.com/apjapj/pg_bloat_cause"
 bugtracker = "https://github.com/apjapj/pg_bloat_cause/issues"
 repository = "https://github.com/apjapj/pg_bloat_cause.git"
 web = "https://github.com/apjapj/pg_bloat_cause"
+
+# What PGXN shows as documentation. Source, test and CI files stay in the archive for people who
+# build and test from it, but are hidden from the documentation list and search.
+[no_index]
+directory = [".github", "ci", "defects", "scenarios", "scripts", "test"]
+file = ["CONTRIBUTING.md"]
+
+# Internal records that do not ship in the PGXN archive at all. They stay in the repository.
+[archive]
+leave_out = [
+  ".github/ISSUE_TEMPLATE/",
+  ".github/pull_request_template.md",
+  "docs/release.md",
+]

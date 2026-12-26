@@ -49,7 +49,7 @@ officially representing the community in public spaces.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behaviour may be reported to the community
-leaders responsible for enforcement at **linux.postgres+pg_bloat_cause@gmail.com**. All complaints will
+leaders responsible for enforcement at **maintainer@slonik.vip**. All complaints will
 be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any

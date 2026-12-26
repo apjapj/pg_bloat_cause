@@ -6,10 +6,19 @@
 **What's slowing down.** Bloat is a symptom; this tool names the cause.
 
 Part of [pg_incident_watch](https://github.com/apjapj/pg_incident_watch). Pure SQL, `CREATE EXTENSION pg_bloat_cause`, no
-restart, no `shared_preload_libraries`. Status: **0.7.0**, built and tested on
-PostgreSQL 14 to 19, where 19 is the current pre-release (`19rc1`). Install and grants:
+restart, no `shared_preload_libraries`. Status: **0.7.1**, built and tested on
+PostgreSQL 14 to 19 (19.0). Install and grants:
 [INSTALL.md](INSTALL.md). What changed in each release: [CHANGELOG.md](CHANGELOG.md). Changing
 it or releasing it: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## PostgreSQL 13 and older
+
+PostgreSQL 13 and older are not supported. On PostgreSQL 13.23 (2026-10-29), `CREATE EXTENSION
+pg_bloat_cause` fails with:
+
+```text
+PostgreSQL 13 and older: needs PostgreSQL 14 or later; this is 13.x
+```
 
 ## The incident, end to end
 
@@ -184,7 +193,7 @@ the setting on.
 shared PG matrix. Tests run with and without pgstattuple and pg_lock_tree.
 
 Done: [INSTALL.md](INSTALL.md), [docs/reference.md](docs/reference.md), and the PG matrix, which **runs
-14 to 19** on every push. 19 is the current pre-release (`19rc1`) and uses the `include` form and a
+14 to 19** on every push. 19 runs as the `19.0` image tag and uses the `include` form and a
 separate apt major, as pg_lock_tree's workflow does.
 
 The with-and-without-`pgstattuple` matrix leg was the gap here, and step 6 closed it: `ci/job.sh`

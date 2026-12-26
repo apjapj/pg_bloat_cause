@@ -120,9 +120,9 @@ jobs:
           PROBEKIT_URL: ${{ vars.PROBEKIT_URL }}
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch v0.1.0 "$PROBEKIT_URL" /tmp/probekit
-          make -C /tmp/probekit install
-          make check-uninstall
+          git clone --depth 1 --branch v0.1.0 "$PROBEKIT_URL" /tmp/snapshot-kit
+          make -C /tmp/snapshot-kit install
+          SNAPSHOT_KIT_EXT=$(basename /tmp/snapshot-kit/*.control .control) make check-uninstall
       - name: pgTAP
         run: ./scripts/run-tests.sh postgres
       - name: Scenarios

@@ -1,9 +1,9 @@
-# vendored from pg-dev-infra harness/order-rules.sh; do not edit here.
-# Edit the source there and re-vendor (pg-dev-infra/scripts/vendor-harness.sh).
-# vendored-from: pg-dev-infra@5310af5
-# vendored-sha256: 96b9630e8e96fc4e2fa4e7b4cdd419f73136f2ce553a170aa6dfd8058916cba1
+# vendored from the internal harness/order-rules.sh; do not edit here.
+# Edit the source there and re-vendor (the internal harness/scripts/vendor-harness.sh).
+# vendored-from: the internal harness@5310af5
+# vendored-sha256: ea3658e25f91f8109b76826d999178cb9b3dafe1461616ad568f9680dce70358
 # order-rules.sh: the two order rules, so their logic exists once. This file is the source; each
-# repository vendors a copy into its scripts/ (see pg-dev-infra scripts/vendor-harness.sh) and
+# repository vendors a copy into its scripts/ (see the internal harness scripts/vendor-harness.sh) and
 # sources it. No shebang: it is sourced, never run.
 #
 #   nondeterministic-order  a result may come back in any order

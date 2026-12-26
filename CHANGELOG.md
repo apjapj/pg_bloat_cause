@@ -1,4 +1,24 @@
-# changelog
+# pg_bloat_cause changelog
+
+## 0.7.1 (2026-12-26)
+
+The first release on PGXN. No SQL changes from 0.7.0: the update script `0.7.0--0.7.1` only moves
+the version, and a new test proves that an updated database has exactly the objects of a fresh
+install.
+
+What changed around the SQL since 0.7.0:
+
+- The tests wait for the exact statistics state they assert instead of sleeping, which removes the
+  PostgreSQL 14 flakes, and a new test covers partitioned tables (findings name the leaves).
+- `scripts/check-uninstall.sh` checks that `DROP EXTENSION` leaves nothing behind.
+- PostgreSQL 19.0 replaces the 19 release candidate in the CI matrix.
+- The PGXN archive lists only user documentation: tests, scenario evidence, CI files and internal
+  records are hidden or left out, and the metadata carries tags and a stated release status.
+- `scripts/release.sh` and `docs/release.md` add the family's release route.
+- Internal names are gone from scripts and comments: the vendored harness files, the scenario
+  image default (now `bc-ci:<version>`, which `ci/job.sh` builds), and the uninstall check, which
+  takes the snapshot kit's extension name from `SNAPSHOT_KIT_EXT`. `scripts/check-internal-refs.sh`
+  rejects them, so they cannot return.
 
 ## 0.7.0 (2026-10-21)
 
