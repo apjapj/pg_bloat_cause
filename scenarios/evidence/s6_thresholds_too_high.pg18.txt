@@ -1,4 +1,4 @@
- waiting 40 s, four autovacuum naptimes
+ waiting for autovacuum to analyze s6_orders after the last update (it decides about VACUUM in the same pass), up to 300 s
 
 the usual hand-written query (pg_stat_user_tables)
  relname | n_live_tup | n_dead_tup | dead_pct | last_autovacuum | last_vacuum

@@ -1,5 +1,55 @@
 # pg_bloat_cause changelog
 
+## 0.7.2 (2026-12-27)
+
+**The statement `bloat_cause_command()` prints can now end a session.** For a holder or lock blocker
+that is not running a query, it prints `pg_terminate_backend(pid)`, which closes that session's
+connection and rolls back its open transaction. Read the `loses` column before you run it.
+
+The fix: up to 0.7.1 every session holder got `pg_cancel_backend(pid)`. A cancel reaches only a
+running query, so for a session idle in transaction it returned `true` and did nothing. The session
+kept its transaction open, the horizon stayed held, and `VACUUM` still left every dead row. This was
+measured on PostgreSQL 14.25 and 19.0 against the released 0.7.1. The statement now depends on the
+session's state:
+
+- `active` (running a query): `pg_cancel_backend()`, as before. The query stops and its transaction
+  is rolled back, and the session stays connected. If the query ran inside a savepoint, only the
+  savepoint is rolled back and the transaction still holds the rows. `loses` says to run the
+  function again in that case, and the second run names `pg_terminate_backend()`.
+- Any other state (idle in transaction, idle in transaction (aborted), `disabled`):
+  `pg_terminate_backend()`.
+
+The `lock keeps vacuum off` and `lock blocks anti-wraparound vacuum` rows follow the same rule, and
+their `loses` text no longer claims that a cancelled query "still finishes".
+
+Also in 0.7.2:
+
+- Holders and lock blockers are limited to the current database, with one exception. The server
+  keeps a separate horizon per database for ordinary tables, so a session or prepared transaction
+  in another database does not hold this database's tables back on its own. Up to 0.7.1 one could
+  still be named as the oldest holder, and its pid or gid was what the command printed. The
+  exception is a hot standby with `hot_standby_feedback`: it reports the oldest running xid of any
+  database, its physical slot keeps that, and the slot holds every database. So a session in
+  another database whose xid is on a physical slot is still listed, and its sentence says "in
+  database X, through a standby's slot". For a prepared transaction there, `loses` says to run
+  `ROLLBACK PREPARED` in that database.
+- `ROLLBACK PREPARED` quotes the gid with `%L`. Up to 0.7.1 a gid containing a quote produced a
+  statement that did not parse, or one with a second statement spliced in after the quote.
+- `test/09_command_frees_horizon.sql` runs each printed statement and then checks that `VACUUM`
+  removes the rows. It covers idle in transaction, a running query, a running query inside a
+  savepoint, a holder in another database, and an idle lock holder. Scenario s12 now judges the
+  statement by its effect too.
+- Two new recorded defects (`defects/`) put each bug back and require test 09 to fail.
+- Test 47 in `test/01_bloat_cause.sql` ("balanced single quotes") was missing brackets, so `%` bound
+  before `-` and the assertion failed whenever a command row was returned. It is fixed.
+- A database updated through 0.6.0 kept stale comments on `bloat_cause_sample()` and
+  `bloat_cause_notify()`. The update script refreshes them, and `test/08_update.sql` now compares
+  comments as well as bodies.
+- PGXN lists only user documentation. The six design notes in `docs/` stay in the archive but are
+  no longer on the list.
+- The release kit is re-vendored to the current family version, which has the stricter public-tree
+  scan.
+
 ## 0.7.1 (2026-12-26)
 
 The first release on PGXN. No SQL changes from 0.7.0: the update script `0.7.0--0.7.1` only moves

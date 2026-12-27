@@ -23,6 +23,13 @@ for s in "$HERE"/s[0-9]_*.sh "$HERE"/s[0-9][0-9]_*.sh; do
     [ "$r" = ran ] && grep -q '^  FAIL  ' "$out/$name.pg$major.txt" && r=FAILED
     mask_capture < "$out/$name.pg$major.txt" > "$evidence/$name.pg$major.txt"
     printf '  %-28s %s\n' "$name" "$r"
+    # A failure prints the scenario's own capture, so CI shows the line that failed and not only the
+    # name: s6 once failed in CI with nothing left to read, since out/ goes with the runner.
+    if [ "$r" = FAILED ]; then
+        printf '    ---- %s, as it printed ----\n' "$name"
+        sed 's/\x1b\[[0-9;]*m//g; s/^/    | /' "$out/$name.pg$major.txt"
+        printf '    ---- end of %s ----\n' "$name"
+    fi
 done
 "$HERE/teardown.sh" >/dev/null
 

@@ -1,0 +1,23 @@
+--- a/pg_bloat_cause--0.7.2.sql
++++ b/pg_bloat_cause--0.7.2.sql
+@@ -364,10 +364,6 @@
+      -- it is then the fix, not anything on the standby. The test is that a physical slot's xmin IS
+      -- that session's xid. A snapshot alone (backend_xmin, no xid) is invisible to a standby, so
+      -- it never holds another database this way.
+-     AND (a.datname = current_database()
+-          OR (a.backend_xid IS NOT NULL
+-              AND EXISTS (SELECT 1 FROM pg_replication_slots sl
+-                           WHERE sl.slot_type = 'physical' AND sl.xmin = a.backend_xid)))
+      AND (a.backend_xid IS NOT NULL OR a.backend_xmin IS NOT NULL)
+      AND a.xact_start < statement_timestamp() - $1
+   UNION ALL
+@@ -388,9 +384,6 @@
+      -- for sessions above. A prepared transaction always has an xid, so the slot test is the same.
+      -- ROLLBACK PREPARED for one in another database must be run there ("prepared transaction
+      -- belongs to another database"), and bloat_cause_command() says so in loses.
+-     AND (p.database = current_database()
+-          OR EXISTS (SELECT 1 FROM pg_replication_slots sl
+-                      WHERE sl.slot_type = 'physical' AND sl.xmin = p.transaction))
+   UNION ALL
+   -- A standby's feedback through its physical slot. The primary cannot see when the standby's
+   -- query began, so "since" is NULL; s3 measured that the walsender's backend_xmin is NULL here

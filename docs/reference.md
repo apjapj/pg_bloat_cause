@@ -115,19 +115,44 @@ What it emits, per cause:
 
 | Cause | Statement |
 | --- | --- |
-| `horizon holder`, session | `SELECT pg_cancel_backend(<pid>);` |
+| `horizon holder`, session running a query (`active`) | `SELECT pg_cancel_backend(<pid>);` |
+| `horizon holder`, session in any other state | `SELECT pg_terminate_backend(<pid>);` |
 | `horizon holder`, prepared | `ROLLBACK PREPARED '<gid>';` |
 | `horizon holder`, standby | **no row.** The query is on the other host. |
-| `lock keeps vacuum off` | `SELECT pg_cancel_backend(<pid>);` |
-| `lock blocks anti-wraparound vacuum` | `SELECT pg_cancel_backend(<pid>);` |
+| `lock keeps vacuum off` | `pg_cancel_backend(<pid>)` if the blocker is running a query, else `pg_terminate_backend(<pid>)` |
+| `lock blocks anti-wraparound vacuum` | the same rule as the line above |
 | `autovacuum behind` | `VACUUM (VERBOSE) <table>;` |
 | `autovacuum disabled` | a read-back of both the cluster and the table setting |
 | `autovacuum thresholds not reached` | a read-back of the table's options |
 | `updates not HOT` | a read-back of the update counters |
 
-Cancelling is used rather than terminating because cancelling asks a session to stop at the
-next safe point and lets a running query finish. Termination is the harsher tool and is not
-the first thing to hand someone a sentence about.
+**The printed statement can end a session.** Which one it prints depends on the session's state
+when the function runs:
+
+- **Running a query (`active`)**: `pg_cancel_backend()`. The query stops, its transaction is rolled
+  back and the session keeps its connection. If the query ran inside a savepoint (psql's
+  `ON_ERROR_ROLLBACK`, and the automatic savepoints of many drivers and ORMs), only the savepoint
+  is rolled back: the session is then idle in transaction (aborted) and still holds the rows. Run
+  `bloat_cause_command()` again and it names `pg_terminate_backend()` for that session.
+- **Any other state** (idle in transaction, idle in transaction (aborted), or `disabled` when
+  `track_activities` is off): `pg_terminate_backend()`. A cancel reaches only a running query, so
+  for these it returns `true` and changes nothing: the transaction stays open, the horizon stays
+  held, and `VACUUM` still leaves the dead rows. Up to 0.7.1 this function printed a cancel here,
+  which was wrong. Ending the session rolls back its transaction and closes its client's
+  connection.
+
+The state can change between reading and pasting. Running the function again just before pasting
+gives the statement for the session's current state.
+
+Sessions and prepared transactions in the current database are holders. One in another database
+is a holder only through a hot standby. The server keeps a separate horizon per database for
+ordinary tables, so a session idle in transaction in another database does not hold these tables
+back on its own; up to 0.7.1 such a session could still be named, and its pid handed to this
+function. A standby with `hot_standby_feedback` is different: it reports the oldest running xid of
+any database, the primary keeps it on the standby's physical slot, and that slot holds every
+database. So a session or prepared transaction elsewhere whose xid is on a physical slot is listed,
+with "in database X, through a standby's slot" in its sentence. `ROLLBACK PREPARED` works only in
+the database where the transaction was prepared, and `loses` says which one.
 
 The three autovacuum causes return a read-back rather than an action on purpose.
 `ALTER TABLE ... RESET (autovacuum_enabled)` reads as the fix and does nothing when the

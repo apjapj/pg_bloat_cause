@@ -10,7 +10,8 @@
 # coverage. Here a session can be held open, so the statements can be checked against reality.
 #
 # Four things are asserted, and the fourth is the one that would otherwise ship untested:
-#   a session holder  -> SELECT pg_cancel_backend(<the live pid>), the pid read back and compared
+#   a session holder  -> SELECT pg_terminate_backend(<the live pid>), the pid read back and compared;
+#                        it is idle in transaction, so a cancel would do nothing (0.7.2)
 #   a prepared holder -> ROLLBACK PREPARED '<gid>', and that statement is then EXECUTED
 #   a standby holder  -> NO ROW AT ALL, because the query is on the other host
 #   every returned statement is run and must parse
@@ -60,18 +61,21 @@ note "  holder pid $holder_pid"
 assert_finding s12_orders 'horizon holder' '%autovacuum is disabled%' '' 'held back by session %'
 # The pid in the statement is compared against the pid read live, so a statement naming some other
 # session fails here. That is the check pgTAP could not make.
-assert_command s12_orders "SELECT pg_cancel_backend($holder_pid);"
+assert_command s12_orders "SELECT pg_terminate_backend($holder_pid);"
 
 say "the same row says what it loses"
 losses=$(val "SELECT coalesce(loses,'') FROM bloat_cause_command(interval '2 seconds', 1000) WHERE relname = 's12_orders'")
 if [ "$(val "SELECT \$\$$losses\$\$ LIKE '%rolled back%'")" = t ]; then note "PASS  s12_orders: loses names the rollback"
 else note "FAIL  s12_orders: loses is '$losses', expected it to name the rollback"; fi
 
-say "never terminates, only cancels"
-if [ "$(val "SELECT count(*) FROM bloat_cause_command() WHERE command LIKE '%pg_terminate_backend%'")" = 0 ]; then
-    note "PASS  no statement offers pg_terminate_backend"
+# Up to 0.7.1 this block asserted the opposite, "never terminates, only cancels", and it passed while
+# the cancel it protected did nothing to an idle-in-transaction holder. The statement is now judged
+# by its effect, at the end of this file: after it runs, VACUUM must remove the rows.
+say "an idle-in-transaction holder is not offered a cancel"
+if [ "$(val "SELECT count(*) FROM bloat_cause_command(interval '2 seconds', 1000) WHERE relname = 's12_orders' AND command LIKE '%pg_cancel_backend%'")" = 0 ]; then
+    note "PASS  no pg_cancel_backend for an idle session, which it cannot reach"
 else
-    note "FAIL  a statement offers pg_terminate_backend; cancelling is the first tool, not terminating"
+    note "FAIL  pg_cancel_backend offered for an idle-in-transaction session; it returns true and changes nothing"
 fi
 
 # ---------------------------------------------------------------- what this scenario does NOT cover
@@ -110,6 +114,28 @@ while IFS= read -r line; do
 done < <(val "SELECT command || E'\n__END_COMMAND__' FROM bloat_cause_command(interval '2 seconds', ${BC_STANDBY_XID_GAP:-1000}) WHERE command IS NOT NULL ORDER BY relname")
 note "  $n_run statement(s) executed"
 
-expected "SELECT pg_cancel_backend(<the live pid>), with what it costs in the same row, and every
-  statement bloat_cause_command() returns is valid SQL. The prepared and standby cases are s13 and
+# ---------------------------------------------------------------- the statement worked
+# Running the statement is not the test; what it does is. The holder must be gone, and a VACUUM must
+# now remove the dead rows it was holding. settle_stats waits for the standby's feedback too, whose
+# slot otherwise keeps the old horizon for up to one feedback interval after the holder ends.
+say "after the statement ran, VACUUM removes the rows"
+for _ in $(seq 1 50); do
+    [ "$(val "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'bloat_scen_s12'")" = 0 ] && break
+    sleep 0.2
+done
+if [ "$(val "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'bloat_scen_s12'")" = 0 ]; then
+    note "PASS  the holder session has ended"
+else
+    note "FAIL  the holder session is still there after its statement ran"
+fi
+settle_stats
+psql_q -c "VACUUM $SCHEMA.s12_orders"
+settle_stats
+dead_after=$(val "SELECT n_dead_tup FROM pg_stat_user_tables WHERE relid = '$SCHEMA.s12_orders'::regclass")
+if [ "$dead_after" = 0 ]; then note "PASS  s12_orders: 0 dead rows after VACUUM"
+else note "FAIL  s12_orders: $dead_after dead rows remain after VACUUM; the statement did not free the horizon"; fi
+
+expected "SELECT pg_terminate_backend(<the live pid>) for the idle-in-transaction holder, with what it
+  costs in the same row; every statement bloat_cause_command() returns is valid SQL, and after it
+  runs VACUUM removes the rows. The prepared and standby cases are s13 and
   s14: one oldest holder governs every table, so they cannot share a scenario with this one."

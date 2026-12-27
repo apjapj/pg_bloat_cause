@@ -14,19 +14,24 @@ what pg_bloat_cause says about s12_orders
 evidence: the holder, and the statement for it
  holder pid <PID>
  PASS s12_orders: cause horizon holder, then %autovacuum is disabled%
- PASS s12_orders: command SELECT pg_cancel_backend(<PID>);
+ PASS s12_orders: command SELECT pg_terminate_backend(<PID>);
 
 the same row says what it loses
  PASS s12_orders: loses names the rollback
 
-never terminates, only cancels
- PASS no statement offers pg_terminate_backend
+an idle-in-transaction holder is not offered a cancel
+ PASS no pg_cancel_backend for an idle session, which it cannot reach
 
 running every statement bloat_cause_command() returns
- PASS ran: SELECT pg_cancel_backend(<PID>);
+ PASS ran: SELECT pg_terminate_backend(<PID>);
  1 statement(s) executed
 
+after the statement ran, VACUUM removes the rows
+ PASS the holder session has ended
+ PASS s12_orders: 0 dead rows after VACUUM
+
 expected cause
- SELECT pg_cancel_backend(<the live pid>), with what it costs in the same row, and every
- statement bloat_cause_command() returns is valid SQL. The prepared and standby cases are s13 and
+ SELECT pg_terminate_backend(<the live pid>) for the idle-in-transaction holder, with what it
+ costs in the same row; every statement bloat_cause_command() returns is valid SQL, and after it
+ runs VACUUM removes the rows. The prepared and standby cases are s13 and
  s14: one oldest holder governs every table, so they cannot share a scenario with this one.
