@@ -46,6 +46,10 @@ bash ./scripts/check-ci-parity.sh
 # private host or address: META.json is published and permanent.
 step "no internal addresses or private repositories"
 ./scripts/check-internal-refs.sh
+# Nothing that must never be published: personal addresses, assistant mentions, a PG 19 pre-release
+# in CI. release.sh runs the same check on the public tree and the zip.
+step "nothing unpublishable in the tree"
+./scripts/check-public-release.sh
 step "the PGXN metadata"
 ./scripts/pgxn-meta.py --check >/dev/null
 

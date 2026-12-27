@@ -37,8 +37,6 @@ updates:
     commit-message:
       prefix: "ci"
       include: "scope"
-    reviewers:
-      - "apjapj"
     groups:
       # One pull request for the actions, not one per action. A checkout bump on
       # its own is not worth a review cycle, and three of them arriving together

@@ -1,0 +1,11 @@
+id=holder-other-database
+class=wrong-target
+found=2026-12-27, while testing the idle-in-transaction fix on PostgreSQL 14.25 and 19.0
+fixed=0.7.2
+test=test/09_command_frees_horizon.sql
+detail=bloat_cause_holder() listed sessions and prepared transactions from every database. On its
+       own one in another database does not hold back ordinary tables here (only through a
+       standby's slot, when the slot's xmin is its xid), but it could be the oldest holder and be
+       named as the cause, and bloat_cause_command() would then end a session that held nothing.
+       test/09 holds a transaction open in another database and requires that it is listed only
+       when a slot carries its xid.

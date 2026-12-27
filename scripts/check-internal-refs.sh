@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# vendored from the internal harness/check-internal-refs.sh; do not edit here.
+# Edit the source there and re-vendor (the internal harness/scripts/vendor-harness.sh).
+# vendored-from: the internal harness@16079a9
+# vendored-sha256: 2e234ad726ce8b54095b48e87c1e28b37ce4e4ebca7ca64b7d04cbcd3ffa60be
 # Fail when a tracked file names an internal host, a private address, or a private repository.
 # These files are published to GitHub; an internal DNS name is not a secret, but it does not belong
 # in public history. Exclude the gitleaks config, which deliberately lists private ranges as secret

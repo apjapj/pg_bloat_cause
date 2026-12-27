@@ -6,7 +6,7 @@
 **What's slowing down.** Bloat is a symptom; this tool names the cause.
 
 Part of [pg_incident_watch](https://github.com/apjapj/pg_incident_watch). Pure SQL, `CREATE EXTENSION pg_bloat_cause`, no
-restart, no `shared_preload_libraries`. Status: **0.7.1**, built and tested on
+restart, no `shared_preload_libraries`. Status: **0.7.2**, built and tested on
 PostgreSQL 14 to 19 (19.0). Install and grants:
 [INSTALL.md](INSTALL.md). What changed in each release: [CHANGELOG.md](CHANGELOG.md). Changing
 it or releasing it: [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -67,8 +67,9 @@ Every finding carries the same parts, which is what makes it a family member:
 
 - **Diagnose**: table, dead-row share and size, the cause, how long the cause has been in place, and
   a one-line sentence like the one above.
-- **Act**: the least destructive statement that removes the cause, never the symptom. Cancel or
-  terminate the long transaction; `pg_drop_replication_slot()` for an abandoned slot, but only
+- **Act**: the least destructive statement that removes the cause, never the symptom. Cancel the
+  long query if it is running, terminate the session if it is idle in transaction (a cancel cannot
+  reach an idle session); `pg_drop_replication_slot()` for an abandoned slot, but only
   as a command to read, never as a default; `ROLLBACK PREPARED` for an orphan; an `ALTER TABLE ... SET
   (autovacuum_...)` or `fillfactor` change. `VACUUM` itself is offered only after the cause is gone,
   because before then it removes nothing.
@@ -171,8 +172,10 @@ One statement per cause, returned and never run, as `lock_tree_command()` does. 
 logical slot loses that consumer's position.
 
 Shipped as `bloat_cause_command()`: one row per table, the primary cause only, with `loses` beside
-the statement. `pg_cancel_backend()` rather than `pg_terminate_backend()`, `ROLLBACK PREPARED` for a
-prepared transaction, no row at all for a standby holder. See [docs/ranking.md](docs/ranking.md) rule 3.
+the statement. `pg_cancel_backend()` for a session running a query, `pg_terminate_backend()` for a
+session in any other state (0.7.2: up to 0.7.1 an idle-in-transaction holder got a cancel, which
+does nothing to it), `ROLLBACK PREPARED` for a prepared transaction, no row at all for a standby
+holder. See [docs/ranking.md](docs/ranking.md) rule 3.
 
 ### 6. ~~Review and detect~~ **Done: 0.4.0, [docs/detect.md](docs/detect.md)**
 
