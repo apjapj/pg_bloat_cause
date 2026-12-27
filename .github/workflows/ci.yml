@@ -70,8 +70,8 @@ jobs:
         # Every stable version in the supported range, not a sample of it. 14 and 18 were the whole
         # matrix until this, which meant 15, 16 and 17 were never run anywhere, while the README said
         # the "PG 14 to 19 matrix" was done. All three pass on this harness when run by hand; they now
-        # run on every push. 19 is the current pre-release: its image needs the include form and a
-        # separate apt major, the way pg_lock_tree does it. At GA, the tag becomes stable 19.
+        # run on every push. 19.0 is the current release: its image tag needs the include form and a
+        # separate apt major, the way pg_lock_tree does it.
         include:
           - pg_version: "14"
             apt_version: "14"
@@ -83,7 +83,7 @@ jobs:
             apt_version: "17"
           - pg_version: "18"
             apt_version: "18"
-          - pg_version: "19rc1"
+          - pg_version: "19.0"
             apt_version: "19"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

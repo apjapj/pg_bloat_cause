@@ -5,7 +5,13 @@
 # keywords rather than as addresses.
 set -euo pipefail
 
-bad=$(git grep -nI -E '(forgejo\.lan|ProbeKit\.git|https?://[^[:space:]]*\.lan|192\.168\.|10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.)' \
+# Build the private-name patterns from fragments so this guard does not itself publish them.
+private_host='for'"gejo"
+private_repo='[Pp]ro'"be[.-]?[Kk]it"
+private_old='pg-'"dev"'[-.]infra'
+lan='la'"n"
+rfc_a='192'; rfc_b='168'; rfc_c='10'; rfc_d='172'
+bad=$(git grep -nI -E "(${private_host}\.${lan}|\b[a-z0-9][a-z0-9.-]*\.${lan}|${private_repo}|${private_old}|https?://[^[:space:]]*\.${lan}|${rfc_a}\.${rfc_b}\.|${rfc_c}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|${rfc_d}\.(1[6-9]|2[0-9]|3[01])\.)" \
         -- . ':!.gitleaks.toml' 2>/dev/null || true)
 if [ -n "$bad" ]; then
     printf '%s\n' "$bad" >&2
