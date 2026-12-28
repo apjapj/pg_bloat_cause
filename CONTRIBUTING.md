@@ -173,3 +173,23 @@ them, with no hole. Two kinds of sentence name versions, and they are not the sa
 
 Do not widen a past measurement to look current, and do not narrow a coverage claim to
 the ends of the matrix.
+
+## Known flakes
+
+**2026-10-19, PG 14: one of two concurrent CI runs of the same commit failed `test/02_history.sql`
+and `test/03_detect.sql`; the other run and the rerun passed.** In `test/02`, the sample after a
+fixture update returned no row, so `sum(sampled)` was NULL, `\gset` left `:sampled` unset, and the next
+statement failed as a psql syntax error instead of an assertion. `test/03` counted two notifications
+where the test expected one.
+
+**Fixed, in three parts, and not by polling.** The wait for the statistics collector is now a bounded
+`pg_sleep(10)` rather than `pg_sleep(1.5)`: a loaded runner can take longer than a second and a half,
+and the fixture was then read before its dead rows were visible. The aggregates are coalesced, so a
+sample that returns no row now fails as an assertion that says zero, rather than as a psql syntax
+error with an unset variable, which is what made the original red run hard to read. And the CI objects
+are run-scoped: the container names and the ports come from the run id rather than being fixed per
+major, so two concurrent jobs on one Docker host no longer share, remove or connect to each other's
+servers.
+
+The wait is still a wait and not a poll, so a runner slow enough to miss ten seconds can still fail. A
+lone PG 14 failure in these two files should be rerun before it is treated as a defect.
