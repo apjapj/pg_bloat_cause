@@ -1,0 +1,25 @@
+--- a/pg_bloat_cause--0.7.2.sql
++++ b/pg_bloat_cause--0.7.2.sql
+@@ -559,19 +559,16 @@
+            WHEN 'horizon holder' THEN
+              CASE h.kind
+                WHEN 'session'  THEN
+-                 CASE WHEN h.state = 'active' THEN format('SELECT pg_cancel_backend(%s);', h.pid)
+-                      ELSE format('SELECT pg_terminate_backend(%s);', h.pid) END
++                 format('SELECT pg_cancel_backend(%s);', h.pid)
+                -- %L, not '%s' with quotes around it: up to 0.7.1 a gid containing a quote made a
+                -- statement that did not parse, or ran a second statement spliced in after the
+                -- quote. A gid is free text chosen by whoever prepared the transaction.
+                WHEN 'prepared' THEN format('ROLLBACK PREPARED %L;', h.gid)
+              END
+            WHEN 'lock keeps vacuum off' THEN
+-             CASE WHEN b.state = 'active' THEN format('SELECT pg_cancel_backend(%s);', b.pid)
+-                  ELSE format('SELECT pg_terminate_backend(%s);', b.pid) END
++             format('SELECT pg_cancel_backend(%s);', b.pid)
+            WHEN 'lock blocks anti-wraparound vacuum' THEN
+-             CASE WHEN b.state = 'active' THEN format('SELECT pg_cancel_backend(%s);', b.pid)
+-                  ELSE format('SELECT pg_terminate_backend(%s);', b.pid) END
++             format('SELECT pg_cancel_backend(%s);', b.pid)
+            -- autovacuum disabled, thresholds not reached and behind all end with autovacuum not
+            -- running, and none of them is cleared by a statement a reader should paste blind.
+            -- ALTER TABLE ... RESET (autovacuum_enabled) looks like the fix and will not help if the

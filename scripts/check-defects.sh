@@ -46,19 +46,24 @@ if [ "$mode" = container ]; then
         exit 1
     fi
     image="bc-ci:$v"
+    # The image tag may be a release (19.0); the apt package and the port use the major alone, the
+    # way ci/job.sh derives them. Before 0.7.2 this passed only PG_MAJOR, so ci/Dockerfile's default
+    # APT_MAJOR (18) put the PostgreSQL 18 pgTAP into every other image and each control run failed
+    # with no plan; and 19.0 made the port 5719.0. Only PG=18, the CI's value, worked.
+    major=${v%%.*}; major=${major%%beta*}; major=${major%%rc*}
     # Same run-scoping rule as ci/job.sh: a container job must not share a name or port with another
     # job on the host. The +2 keeps this port out of the primary/standby pair's block.
     if [ -n "${GITHUB_RUN_ID:-}" ]; then
         suffix="-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-0}"
         slot=$(( GITHUB_RUN_ID % 1000 ))
-        port=$(( 20000 + slot * 40 + (v - 14) * 2 + 2 ))
+        port=$(( 20000 + slot * 40 + (major - 14) * 2 + 2 ))
     else
         suffix=""
-        port=57$v
+        port=57$major
     fi
     container="bc-defects-$v$suffix"
     docker rm -f -v "$container" >/dev/null 2>&1
-    docker build -q --build-arg PG_MAJOR="$v" -t "$image" ci/ >/dev/null || exit 1
+    docker build -q --build-arg PG_MAJOR="$v" --build-arg APT_MAJOR="$major" -t "$image" ci/ >/dev/null || exit 1
     docker run -d --rm --name "$container" -p 127.0.0.1:$port:5432 -e POSTGRES_PASSWORD=test "$image" postgres >/dev/null || exit 1
     trap 'docker rm -f -v "$container" >/dev/null 2>&1' EXIT
     for _ in $(seq 1 60); do pg_isready -q -h 127.0.0.1 -p $port && break; sleep 1; done

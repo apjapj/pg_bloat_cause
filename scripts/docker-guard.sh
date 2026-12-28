@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # vendored from the internal harness/docker-guard.sh; do not edit here.
 # Edit the source there and re-vendor (the internal harness/scripts/vendor-harness.sh).
-# vendored-from: the internal harness@4fe5694
+# vendored-from: the internal harness@16079a9
 # vendored-sha256: 0464b6a8ac1b8a121b6b952c30937c12dc223ae7dd47270bf4f2f97acbe54c8a
 # docker-guard.sh: keep a host's Docker footprint from growing without bound.
 #

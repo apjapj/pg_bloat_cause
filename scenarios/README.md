@@ -64,8 +64,8 @@ when the server stops, so the container goes with it and the change never takes 
 Every run above was on PostgreSQL 14.24 and 18.6, on a primary/standby pair per version built by
 `standby.sh` from the internal harness images for 14 and 18 (today `ci/job.sh` builds the equivalent `bc-ci:<version>` from `ci/Dockerfile`). The
 primary runs with `wal_level = logical`, `max_prepared_transactions = 10`, `log_autovacuum_min_duration
-= 0` and **`autovacuum_naptime = 10s`**; the standby with `hot_standby_feedback = on`. The short naptime makes the waits in s5 to s7 forty seconds instead of four minutes; nothing
-else depends on it. The two versions agreed on every count above.
+= 0` and **`autovacuum_naptime = 10s`**; the standby with `hot_standby_feedback = on`. The short naptime makes the waits in s5 and s7 forty seconds instead of four minutes, and lets s6 wait
+for autovacuum's own analyze pass (seconds, up to 300) rather than a fixed time; nothing else depends on it. The two versions agreed on every count above.
 
 ### s8: what the counters can and cannot say
 

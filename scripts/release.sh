@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# vendored from the internal harness/release.sh; do not edit here.
+# Edit the source there and re-vendor (the internal harness/scripts/vendor-harness.sh).
+# vendored-from: the internal harness@b18e3e9
+# vendored-sha256: 2bbeb87b26022cff871b38975a5b048855453deb777fe330bd7e5954eb0c560e
 # scripts/release.sh: prepare a public release from the current clean commit.
 #
 # Dry-run by default. It prints what it would do and changes nothing.
@@ -40,6 +44,7 @@ short=${ext#pg_}
 [ -f "$src/pgxn.toml" ] || { echo 'release: pgxn.toml is missing' >&2; exit 2; }
 [ -x "$src/scripts/pgxn-meta.py" ] || { echo 'release: scripts/pgxn-meta.py is missing or not executable' >&2; exit 2; }
 [ -x "$src/scripts/check-internal-refs.sh" ] || { echo 'release: scripts/check-internal-refs.sh is missing or not executable' >&2; exit 2; }
+[ -x "$src/scripts/check-public-release.sh" ] || { echo 'release: scripts/check-public-release.sh is missing or not executable' >&2; exit 2; }
 
 head=$(git -C "$src" rev-parse HEAD)
 tree=$(git -C "$src" rev-parse HEAD^{tree})
@@ -86,15 +91,46 @@ if [ "$id_email" != "$maint_email" ]; then
     say "WARNING: git user.email is '$id_email', not '$maint_email'; --prepare will refuse"
 fi
 
+# No empty releases. A version whose update script from the previous release changes nothing, with no
+# C source change either, publishes only paperwork: a clean-up waits on main for the next real release
+# instead. The only way past is RELEASE_ALLOW_EMPTY set to the recorded reason, with the maintainer's word.
+step "release content"
+prev=$(git -C "$src" tag --merged "$head" --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -vx "$tag" | head -1 || true)
+if [ -z "$prev" ]; then
+    say "first release: no earlier release tag on this history"
+else
+    prev_version=${prev#v}
+    update="$src/$ext--$prev_version--$version.sql"
+    c_changed=$(git -C "$src" diff --name-only "$prev" "$head" -- '*.c' '*.h' | head -5)
+    empty=0
+    if [ -f "$update" ]; then
+        body=$(sed -e '/^[[:space:]]*\\echo/d' -e 's/--.*$//' "$update" | tr -d '[:space:]')
+        if [ -z "$body" ] && [ -z "$c_changed" ]; then empty=1; fi
+        say "previous release: $prev; update script $(basename "$update"): $([ -z "$body" ] && echo 'no SQL' || echo 'has SQL')${c_changed:+; C sources changed}"
+    else
+        say "previous release: $prev; no $(basename "$update") (the release-tag check requires an update path)"
+    fi
+    if [ "$empty" = 1 ]; then
+        if [ -n "${RELEASE_ALLOW_EMPTY:-}" ]; then
+            say "WARNING: empty release allowed by RELEASE_ALLOW_EMPTY: $RELEASE_ALLOW_EMPTY"
+        elif [ "$mode" = prepare ]; then
+            echo "release: $version changes no SQL and no C source over $prev; this would be an empty release. Leave the change on main for the next real release." >&2
+            exit 2
+        else
+            say "WARNING: $version changes no SQL and no C source over $prev; --prepare will refuse (empty release)"
+        fi
+    fi
+fi
+
 if [ "$mode" = dry-run ]; then
     step "plan"
     say "1. make a temporary clone of $head"
-    say "2. build a one-commit public tree with no parent, same tree $tree"
+    say "2. build a one-commit public tree with no parent: $tree minus pgxn.toml [archive] leave_out"
     say "3. create the local throwaway tag $tag in that temporary clone only"
-    say "4. run scripts/check-internal-refs.sh, gitleaks and detect-secrets on the tree"
+    say "4. run scripts/check-internal-refs.sh, scripts/check-public-release.sh, gitleaks and detect-secrets on the tree"
     say "5. run scripts/pgxn-meta.py --check --tag $tag"
     say "6. build $ext-$version.zip and validate META.json"
-    say "7. list and scan the archive contents, and print the PGXN documentation list"
+    say "7. list and scan the archive contents (check-public-release.sh --archive), and print the PGXN documentation list"
     say "8. print the artifact paths and the manual publishing checklist"
     say ""
     say "This is a dry run. Re-run with --prepare to write the temporary artifacts."
@@ -138,6 +174,29 @@ export GIT_AUTHOR_NAME="$name" GIT_AUTHOR_EMAIL="$email"
 export GIT_COMMITTER_NAME="$name" GIT_COMMITTER_EMAIL="$email"
 
 step "one-commit public tree"
+# The public tree is the release commit's tree minus what never ships: the internal CI folder,
+# .mailmap and pgxn.toml [archive] leave_out (pgxn-meta.py --print-leave-out, the same list the
+# archive uses). Internal records stay on the internal forge.
+mapfile -t leave < <(cd "$src" && ./scripts/pgxn-meta.py --print-leave-out)
+export GIT_INDEX_FILE="$tmp/public-index"
+git -C "$clone" read-tree "$head"
+for rule in "${leave[@]}"; do
+    [ -n "$rule" ] || continue
+    git -C "$clone" rm -r -q --cached --ignore-unmatch -- "${rule%/}" >/dev/null
+done
+public_tree=$(git -C "$clone" write-tree)
+unset GIT_INDEX_FILE
+removed=$(git -C "$clone" diff --name-only "$tree" "$public_tree" | wc -l)
+say "left out of the public tree: $removed file(s) by ${#leave[@]} rule(s)"
+left=$(git -C "$clone" ls-tree -r --name-only "$public_tree" | python3 -c '
+import sys
+rules = [r for r in sys.argv[1:] if r]
+for rel in (l.rstrip("\n") for l in sys.stdin):
+    if any(rel == r.rstrip("/") or (r.endswith("/") and rel.startswith(r)) for r in rules):
+        print(rel)
+' "${leave[@]}")
+[ -z "$left" ] || { echo "release: left-out paths are still in the public tree: $left" >&2; exit 1; }
+tree=$public_tree
 fresh=$(printf '%s\n' "$ext $version" | git -C "$clone" commit-tree "$tree")
 git -C "$clone" branch "public-$tag" "$fresh"
 git -C "$clone" tag -a "$tag" "$fresh" -m "$ext $version"
@@ -153,10 +212,13 @@ git -C "$clone" worktree add --quiet --detach "$worktree" "$fresh"
 step "tree scans"
 ( cd "$worktree" && ./scripts/check-internal-refs.sh )
 say "ok   internal references"
+"$worktree/scripts/check-public-release.sh" --tree "$worktree"
 
+gl_conf=()
+[ -f "$worktree/.gitleaks.toml" ] && gl_conf=(--config "$worktree/.gitleaks.toml")
 if have gitleaks; then
-    ( cd "$worktree" && gitleaks detect --source . --no-git --config .gitleaks.toml --redact --no-banner )
-    ( cd "$clone" && gitleaks detect --source . --log-opts="$fresh" --config "$worktree/.gitleaks.toml" --redact --no-banner )
+    ( cd "$worktree" && gitleaks detect --source . --no-git "${gl_conf[@]}" --redact --no-banner )
+    ( cd "$clone" && gitleaks detect --source . --log-opts="$fresh" "${gl_conf[@]}" --redact --no-banner )
     say "ok   gitleaks"
 else
     say "skip gitleaks"
@@ -189,8 +251,9 @@ say "archive: $out/$ext-$version.zip"
 sha256sum "$out/$ext-$version.zip" | tee "$out/SHA256SUMS"
 
 step "archive scans"
+"$worktree/scripts/check-public-release.sh" --archive "$tmp/archive/$ext-$version"
 if have gitleaks; then
-    ( cd "$tmp/archive/$ext-$version" && gitleaks detect --source . --no-git --config .gitleaks.toml --redact --no-banner )
+    ( cd "$tmp/archive/$ext-$version" && gitleaks detect --source . --no-git "${gl_conf[@]}" --redact --no-banner )
     say "ok   gitleaks archive"
 fi
 if have_detect; then

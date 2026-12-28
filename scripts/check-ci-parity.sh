@@ -1,7 +1,7 @@
 # vendored from the internal harness/check-ci-parity.sh; do not edit here.
 # Edit the source there and re-vendor (the internal harness/scripts/vendor-harness.sh).
-# vendored-from: the internal harness@b808add
-# vendored-sha256: 6ec5d5649648a7d7d5d36f8a2e6309e6c27485db8fbdc633deedab9c264599ce
+# vendored-from: the internal harness@0999629
+# vendored-sha256: 270acebbb8a8ad256b94943926609d27a7a0aa12e1cfe3f081b467d71aa3a957
 # check-ci-parity.sh: the two CI copies must agree, so that "one definition" is enforced and not a
 # convention. It checks two things:
 #
@@ -21,6 +21,14 @@
 #
 # The compare is over the jobs merged across a platform's files, so a repository may split them
 # (pg_lock_tree has its Forgejo `lint` job in lint.yml but its `pgtap` jobs in test.yml).
+#
+# A public release tree is the one exception. scripts/release.sh builds it without the internal CI
+# folder (pgxn-meta.py always leaves out .forgejo/), so the GitHub copy of a release has nothing to
+# compare against. The check then passes only when the tree is plainly that public tree: there is no
+# .forgejo/ at all, and every other path the release leaves out (.mailmap and pgxn.toml [archive]
+# leave_out, as scripts/pgxn-meta.py --print-leave-out lists them) is absent too. A repository tree
+# that lost its Forgejo workflows but still holds, say, docs/release.md fails as before. In that
+# mode the GitHub copy must still run lint and defects with the commands above.
 #
 # No shebang: this file is vendored and run with `bash`.
 set -uo pipefail
@@ -56,6 +64,29 @@ def load_paths():
 paths, ignore = load_paths()
 bad = []
 
+def public_release_tree():
+    # The release kit's fingerprint: no .forgejo/ and nothing else it leaves out.
+    if os.path.exists(".forgejo"):
+        return False, None
+    rules = [".mailmap"]
+    if os.path.exists("scripts/pgxn-meta.py"):
+        import subprocess
+        r = subprocess.run([sys.executable, "scripts/pgxn-meta.py", "--print-leave-out"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            return False, None
+        rules += [l.strip() for l in r.stdout.splitlines() if l.strip()]
+    present = [x for x in rules if not x.startswith(".forgejo") and os.path.exists(x.rstrip("/"))]
+    if present:
+        return False, present
+    return True, None
+
+public, kept = public_release_tree()
+if not public and kept and not os.path.exists(".forgejo"):
+    # Not a public release tree, so the Forgejo copy is required; say why in the failure.
+    bad.append("no .forgejo/ here, but this is not a public release tree: it still holds %s"
+               % ", ".join(sorted(kept)))
+
 # The paths file must be complete, or a workflow added later escapes the check silently.
 if ignore is not None:
     accounted = set(paths["github"]) | set(paths["forgejo"]) | set(ignore)
@@ -67,7 +98,7 @@ if ignore is not None:
                     if p not in accounted:
                         bad.append("%s is neither listed nor ignored in %s" % (p, PATHFILE))
 
-for plat in ("github", "forgejo"):
+for plat in (("github",) if public else ("github", "forgejo")):
     for p in paths[plat]:
         if not os.path.exists(p):
             bad.append("%s lists %s, which does not exist" % (PATHFILE, p))
@@ -82,8 +113,33 @@ def jobs_of(files):
             jobs[name] = job
     return jobs
 
+def command(job, needle):
+    for st in (job.get("steps") or []):
+        for line in (st.get("run") or "").splitlines():
+            s = line.strip()
+            if s.startswith("#"):
+                continue   # a comment naming the command is not the command
+            if needle in s:
+                return s
+    return None
+
 ghj = jobs_of(paths["github"])
 fjj = jobs_of(paths["forgejo"])
+
+if public:
+    for job, needle in (("lint", "scripts/lint.sh"), ("defects", "make defects")):
+        if job not in ghj:
+            bad.append("the GitHub copy has no %s job" % job)
+        elif command(ghj[job], needle) is None:
+            bad.append("the %s job does not run %s" % (job, needle))
+    if bad:
+        print("  FAIL  the GitHub CI copy of this public release tree is incomplete:")
+        for b in bad:
+            print("        " + b)
+        sys.exit(1)
+    print("  ok    public release tree: the Forgejo copy is left out by the release kit; the GitHub"
+          " copy runs lint and defects (%d workflow file(s))" % len(paths["github"]))
+    sys.exit(0)
 
 allow = set()
 if os.path.exists(ALLOWFILE):
@@ -101,16 +157,6 @@ for n in ghj:
 for n in fjj:
     if n not in ghj and not is_platform_difference(n):
         bad.append("only on Forgejo: %s" % n)
-
-def command(job, needle):
-    for st in (job.get("steps") or []):
-        for line in (st.get("run") or "").splitlines():
-            s = line.strip()
-            if s.startswith("#"):
-                continue   # a comment naming the command is not the command
-            if needle in s:
-                return s
-    return None
 
 for job, needle in (("lint", "scripts/lint.sh"), ("defects", "make defects")):
     if job not in ghj:

@@ -4,11 +4,12 @@
 
 | Version | Supported | Why |
 |---|---|---|
-| 0.7.1 | **yes** | the current release and the first on PGXN; no SQL change from 0.7.0 |
+| 0.7.2 | **yes** | the current release; `bloat_cause_command()` ends an idle-in-transaction holder instead of printing a cancel that does nothing |
+| 0.7.1 | yes, by updating | the first release on PGXN; no SQL change from 0.7.0 |
 | 0.7.0 | yes, by updating | adds the statistics-based TOAST line and corrects the `min_dead_pct` default to 10 |
 | 0.6.0 | yes, by updating | adds `bloat_cause_context()`, a read-only function from the statistics and catalogs |
 | 0.5.0 | yes, by updating | adds the `holder_query` opt-in; the 0.6.0 path adds one function and changes no existing object |
-| 0.4.1, 0.4.0, 0.3.1, 0.3, 0.2, 0.1 | yes, by updating | `ALTER EXTENSION pg_bloat_cause UPDATE` reaches 0.7.1 through 0.5.0 |
+| 0.4.1, 0.4.0, 0.3.1, 0.3, 0.2, 0.1 | yes, by updating | `ALTER EXTENSION pg_bloat_cause UPDATE` reaches 0.7.2 through 0.5.0 |
 
 Fixes are made on `main` and released as a new version. Released tags are not edited.
 

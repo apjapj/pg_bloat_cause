@@ -1,7 +1,10 @@
--- test/08_update.sql: the 0.7.0 to 0.7.1 update path changes nothing but the version.
+-- test/08_update.sql: the update paths to 0.7.2 end with exactly a fresh 0.7.2 install.
 --
--- 0.7.1 ships no SQL. A database at 0.7.0, or at 0.6.0 going through 0.7.0, must reach 0.7.1 and
--- end with exactly the objects a fresh 0.7.1 install has: same functions, same bodies, same view.
+-- 0.7.2 replaces three functions in place (bloat_cause_findings, bloat_cause_holder,
+-- bloat_cause_command). A database at 0.7.1, or at 0.6.0 going through 0.7.0 and 0.7.1, must reach
+-- 0.7.2 and end with the objects a fresh install has: same functions, same bodies, same comments,
+-- same view. The comments are in the fingerprint from 0.7.2, because the update script copies them
+-- and a comment left behind would describe the old behaviour.
 \set ON_ERROR_STOP 1
 \set QUIET 1
 \o /dev/null
@@ -16,7 +19,8 @@ CREATE EXTENSION pg_bloat_cause;
 CREATE TEMP TABLE bc_fp (label text, fp text);
 CREATE FUNCTION pg_temp.bc_fingerprint() RETURNS text LANGUAGE sql AS $$
   SELECT md5(string_agg(x, E'\n' ORDER BY x)) FROM (
-    SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' || md5(p.prosrc) AS x
+    SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' || md5(p.prosrc)
+           || md5(coalesce(obj_description(p.oid, 'pg_proc'), '')) AS x
       FROM pg_proc p JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid
       JOIN pg_extension e ON e.oid = d.refobjid AND e.extname = 'pg_bloat_cause' AND d.deptype = 'e'
     UNION ALL
@@ -28,9 +32,9 @@ $$;
 INSERT INTO bc_fp SELECT 'fresh', pg_temp.bc_fingerprint();
 
 DROP EXTENSION pg_bloat_cause;
-CREATE EXTENSION pg_bloat_cause VERSION '0.7.0';
-ALTER EXTENSION pg_bloat_cause UPDATE TO '0.7.1';
-INSERT INTO bc_fp SELECT 'from 0.7.0', pg_temp.bc_fingerprint();
+CREATE EXTENSION pg_bloat_cause VERSION '0.7.1';
+ALTER EXTENSION pg_bloat_cause UPDATE TO '0.7.2';
+INSERT INTO bc_fp SELECT 'from 0.7.1', pg_temp.bc_fingerprint();
 CREATE TEMP TABLE bc_ver AS SELECT extversion AS v FROM pg_extension WHERE extname = 'pg_bloat_cause';
 
 DROP EXTENSION pg_bloat_cause;
@@ -42,13 +46,13 @@ INSERT INTO bc_fp SELECT 'from 0.6.0', pg_temp.bc_fingerprint();
 
 SELECT plan(4);
 
-SELECT is((SELECT v FROM bc_ver), '0.7.1', '0.7.0 updates to 0.7.1');
-SELECT is((SELECT fp FROM bc_fp WHERE label = 'from 0.7.0'), (SELECT fp FROM bc_fp WHERE label = 'fresh'),
-          'after 0.7.0 -> 0.7.1 every function, body and view equals a fresh 0.7.1 install');
-SELECT is((SELECT extversion FROM pg_extension WHERE extname = 'pg_bloat_cause'), '0.7.1',
-          '0.6.0 updates to the default 0.7.1');
+SELECT is((SELECT v FROM bc_ver), '0.7.2', '0.7.1 updates to 0.7.2');
+SELECT is((SELECT fp FROM bc_fp WHERE label = 'from 0.7.1'), (SELECT fp FROM bc_fp WHERE label = 'fresh'),
+          'after 0.7.1 -> 0.7.2 every function, body, comment and view equals a fresh 0.7.2 install');
+SELECT is((SELECT extversion FROM pg_extension WHERE extname = 'pg_bloat_cause'), '0.7.2',
+          '0.6.0 updates to the default 0.7.2');
 SELECT is((SELECT fp FROM bc_fp WHERE label = 'from 0.6.0'), (SELECT fp FROM bc_fp WHERE label = 'fresh'),
-          'after 0.6.0 -> 0.7.0 -> 0.7.1 the objects equal a fresh 0.7.1 install');
+          'after 0.6.0 -> 0.7.0 -> 0.7.1 -> 0.7.2 the objects equal a fresh 0.7.2 install');
 
 SELECT * FROM finish();
 
