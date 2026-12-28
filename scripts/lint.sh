@@ -50,6 +50,9 @@ step "no internal addresses or private repositories"
 # in CI. release.sh runs the same check on the public tree and the zip.
 step "nothing unpublishable in the tree"
 ./scripts/check-public-release.sh
+# The README family section is generated from scripts/family.toml (vendored with the release kit).
+step "the README family section matches the family list"
+python3 ./scripts/family-section.py --check
 step "the PGXN metadata"
 ./scripts/pgxn-meta.py --check >/dev/null
 
