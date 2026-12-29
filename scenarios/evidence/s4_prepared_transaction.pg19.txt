@@ -19,7 +19,7 @@ evidence: the prepared transaction
 
 
 what pg_bloat_cause says about s4_orders
- s4_orders: 100000 dead rows (50.0%, estimated), held back by prepared transaction 'bloat_scen_gxid' for <AGE>. Then: autovacuum is disabled on this table (100000 dead rows against a threshold of 20050); 100000 of 100000 updates were not HOT; how many of them because an indexed column changed cannot be told.
+ s4_orders: 100000 dead rows (50.0%, estimated), held back by prepared transaction 'bloat_scen_gxid' for <AGE>. Then: autovacuum is disabled on this table (100000 dead rows against a threshold of 20050); 100000 of 100000 updates were not HOT; how many of them because an indexed column changed cannot be told; its statistics are stale: 100000 rows changed since the last ANALYZE (<AGE> ago), past its analyze threshold of 10050, so the autovacuum thresholds here use an old row count; ANALYZE bloat_scen.s4_orders refreshes them.
  PASS s4_orders: cause horizon holder, then %autovacuum is disabled%
 
 expected cause

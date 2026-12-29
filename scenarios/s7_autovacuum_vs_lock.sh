@@ -26,7 +26,17 @@ setup_schema
 # same SHARE UPDATE EXCLUSIVE lock the holder has, so the first draft blocked on its own holder.
 # 100,000 is the lowest value allowed, and on a fresh table age(relfrozenxid) is far below it, so part 1
 # is still an ordinary autovacuum.
-make_table s7_orders 100000 "WITH (autovacuum_vacuum_threshold = 50, autovacuum_vacuum_scale_factor = 0.01, autovacuum_freeze_max_age = 100000)"
+make_table s7_orders 100000 "WITH (autovacuum_enabled = false, autovacuum_vacuum_threshold = 50, autovacuum_vacuum_scale_factor = 0.01, autovacuum_freeze_max_age = 100000)"
+# Autovacuum must be on for the scenario, but nothing may be left for it to do before the holder takes
+# the lock. The 100,000 inserts are past the insert threshold (1000 + 20% of the rows), and a worker that
+# reached the table in that window vacuumed it: on a busy host last_autovacuum then had a value in the
+# baseline query and the stale-statistics clause a different age (seen on 16, 17 and 18). So the table
+# is created with autovacuum off, VACUUM (ANALYZE) clears both counts, and only then is autovacuum
+# switched back on, before the holder exists (the reloption change needs the lock the holder takes).
+# With nothing counted, autovacuum has no reason to visit the table until the UPDATE under the lock.
+# last_vacuum is therefore always set in the evidence, masked, and last_autovacuum never is.
+psql_q -c "VACUUM (ANALYZE) $SCHEMA.s7_orders"
+psql_q -c "ALTER TABLE $SCHEMA.s7_orders RESET (autovacuum_enabled)"
 start_holder s7 "LOCK TABLE $SCHEMA.s7_orders IN SHARE UPDATE EXCLUSIVE MODE;"
 psql_q -c "UPDATE $SCHEMA.s7_orders SET status = 'paid'"
 naptime=$(val "SELECT setting::int FROM pg_settings WHERE name = 'autovacuum_naptime'")

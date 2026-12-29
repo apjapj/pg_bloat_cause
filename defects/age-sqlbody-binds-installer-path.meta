@@ -1,0 +1,10 @@
+id=age-sqlbody-binds-installer-path
+class=unsafe-advice
+found=2026-12-28, in the pre-release audit of the search_path change (recorded before release)
+fixed=0.8.0
+test=test/13_install_plants.sql
+detail=An intermediate 0.8.0 gave bloat_cause_age() a SQL-standard body (RETURN) to avoid a SET
+       clause. Such a body binds its operators when CREATE EXTENSION or the update runs, in the
+       extension's schema: a role that planted / (numeric, integer) or || (integer, text) there first
+       had it run by every later call, with the caller's rights. The patch restores that body; test/13
+       plants the operators before the install and the update and requires that nothing binds to them.

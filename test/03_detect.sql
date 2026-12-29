@@ -5,10 +5,12 @@
 -- asserts one notification per rung, silence at the same rung, and a cleared event that carries the
 -- last level with previous_level absent.
 --
--- pgTAP cannot read a NOTIFY off the wire, so the payloads are captured the way pg_lock_tree's
--- test/11_alert.sql captures its own: a shadow schema defines pg_notify(text, text), and the sender
--- is called with that schema first in search_path. The function calls pg_notify unqualified, so the
--- recorder is what it reaches and the JSON is stored where SQL can assert on it.
+-- pgTAP cannot read a NOTIFY off the wire, so a second session reads it: a dblink connection to
+-- this database LISTENs on the channel, and pg_temp.collect() drains what it received with
+-- dblink_get_notify() into bc_det_rec.notifications, where SQL can assert on it. Up to 0.7.2 this
+-- file planted its own pg_notify(text, text) first in search_path instead; 0.8.0 pins every
+-- function's search_path to pg_catalog, pg_temp, so that shadow is exactly what can no longer be
+-- reached, and test/12_search_path.sql asserts so.
 --
 -- The escalation ladder is min_dead_bytes times ten. A fixture cannot conjure gigabytes, so the
 -- fixture's own dead_bytes is read and the first rung is set to it; the next calls lower the first
@@ -21,22 +23,37 @@ SET client_min_messages = warning;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 CREATE EXTENSION IF NOT EXISTS pg_bloat_cause;
 
--- The recorder. Its search_path position, first, is what makes it win over pg_catalog's pg_notify.
-DROP SCHEMA IF EXISTS bc_det_shadow CASCADE;
-CREATE SCHEMA bc_det_shadow;
-CREATE TABLE bc_det_shadow.notifications (
+-- The recorder: a listening session and a table to drain it into, in arrival order.
+CREATE EXTENSION IF NOT EXISTS dblink;
+DROP SCHEMA IF EXISTS bc_det_rec CASCADE;
+CREATE SCHEMA bc_det_rec;
+CREATE TABLE bc_det_rec.notifications (
   seq     bigserial PRIMARY KEY,
   channel text,
   payload text
 );
-CREATE FUNCTION bc_det_shadow.pg_notify(channel text, payload text)
-RETURNS void
-LANGUAGE plpgsql
-AS $shadow$
+SELECT dblink_connect('bc_det_listen', 'dbname=' || current_database());
+SELECT dblink_exec('bc_det_listen', 'LISTEN bloat_cause');
+-- Waits for the expected number of new notifications (the senders return how many they sent), up
+-- to 5 s, then drains once more after a short pause, so a sender that sent more than it counted is
+-- caught by the assertions on the table rather than left on the wire.
+CREATE FUNCTION pg_temp.collect(expected int) RETURNS int
+LANGUAGE plpgsql AS $collect$
+DECLARE
+  before bigint := (SELECT count(*) FROM bc_det_rec.notifications);
 BEGIN
-  INSERT INTO bc_det_shadow.notifications (channel, payload) VALUES (channel, payload);
+  FOR i IN 1..100 LOOP
+    INSERT INTO bc_det_rec.notifications (channel, payload)
+    SELECT notify_name, extra FROM dblink_get_notify('bc_det_listen');
+    EXIT WHEN (SELECT count(*) FROM bc_det_rec.notifications) - before >= expected;
+    PERFORM pg_sleep(0.05);
+  END LOOP;
+  PERFORM pg_sleep(0.1);
+  INSERT INTO bc_det_rec.notifications (channel, payload)
+  SELECT notify_name, extra FROM dblink_get_notify('bc_det_listen');
+  RETURN (SELECT count(*) FROM bc_det_rec.notifications) - before;
 END
-$shadow$;
+$collect$;
 
 -- The fixture: autovacuum disabled, so it always has a cause and stays in the findings, and half its
 -- rows dead.
@@ -87,13 +104,12 @@ SELECT ok(NOT has_function_privilege('public', 'bloat_cause_notify(text,numeric,
 -- ---------------------------------------------------------------- onset, and the silence that matters
 
 \o /dev/null
-SET search_path = bc_det_shadow, public, pg_catalog;
 SELECT bloat_cause_notify(min_dead_bytes => :b) AS onset \gset
 SELECT bloat_cause_notify(min_dead_bytes => :b) AS same1 \gset
 SELECT bloat_cause_notify(min_dead_bytes => :b10) AS esc1 \gset
 SELECT bloat_cause_notify(min_dead_bytes => :b100) AS esc2 \gset
 SELECT bloat_cause_notify(min_dead_bytes => :b100) AS same2 \gset
-RESET search_path;
+SELECT pg_temp.collect(:onset + :same1 + :esc1 + :esc2 + :same2);
 \o
 
 SELECT is(:onset::int, 1, 'the first call at rung 1 is the onset and notifies once');
@@ -101,16 +117,16 @@ SELECT is(:same1::int, 0, 'a second call at the same rung is silent, which is th
 SELECT is(:esc1::int, 1, 'the first higher rung escalates once');
 SELECT is(:esc2::int, 1, 'the second higher rung escalates once');
 SELECT is(:same2::int, 0, 'and a further call at that rung is silent again');
-SELECT is((SELECT count(*)::int FROM bc_det_shadow.notifications
+SELECT is((SELECT count(*)::int FROM bc_det_rec.notifications
             WHERE payload::jsonb ->> 'event' = 'alerting'
               AND payload::jsonb ->> 'subject' = 'public.bc_det'),
           3, 'three alerting payloads in all, one per rung, so no rung repeated');
 SELECT is((SELECT string_agg(payload::jsonb ->> 'level', ',' ORDER BY seq)
-             FROM bc_det_shadow.notifications
+             FROM bc_det_rec.notifications
             WHERE payload::jsonb ->> 'subject' = 'public.bc_det'),
           '1,2,3', 'level is the count read after the increment: 1 at onset, then 2 and 3');
 SELECT is((SELECT string_agg(coalesce(payload::jsonb ->> 'previous_level', 'null'), ',' ORDER BY seq)
-             FROM bc_det_shadow.notifications
+             FROM bc_det_rec.notifications
             WHERE payload::jsonb ->> 'subject' = 'public.bc_det'),
           'null,1,2', 'previous_level is null at onset and the prior level at each escalation');
 SELECT is((SELECT notify_count FROM bloat_cause_alert WHERE subject = 'public.bc_det'), 3,
@@ -125,45 +141,44 @@ SELECT is((SELECT severity FROM bloat_cause_alert WHERE subject = 'public.bc_det
 -- shape cannot drift from the family without this failing.
 SELECT ok((SELECT payload::jsonb ?& ARRAY['tool', 'subject', 'sampled_at', 'channel', 'event',
                                           'level', 'previous_level']
-             FROM bc_det_shadow.notifications
+             FROM bc_det_rec.notifications
             WHERE payload::jsonb ->> 'subject' = 'public.bc_det'
             ORDER BY seq LIMIT 1),
           'the alerting payload carries the five required keys plus level and previous_level, the '
           || 'same set pg_lock_tree 1.2.0 sends');
-SELECT is((SELECT payload::jsonb ->> 'tool' FROM bc_det_shadow.notifications
+SELECT is((SELECT payload::jsonb ->> 'tool' FROM bc_det_rec.notifications
             WHERE payload::jsonb ->> 'subject' = 'public.bc_det' ORDER BY seq LIMIT 1),
           'pg_bloat_cause', 'tool names this extension');
-SELECT is((SELECT payload::jsonb ->> 'subject' FROM bc_det_shadow.notifications
+SELECT is((SELECT payload::jsonb ->> 'subject' FROM bc_det_rec.notifications
             WHERE payload::jsonb ->> 'subject' = 'public.bc_det' ORDER BY seq LIMIT 1),
           'public.bc_det', 'subject is the schema-qualified relation name, the identity a listener '
           || 'can resolve without the oid');
-SELECT is((SELECT payload::jsonb ->> 'channel' FROM bc_det_shadow.notifications
+SELECT is((SELECT payload::jsonb ->> 'channel' FROM bc_det_rec.notifications
             WHERE payload::jsonb ->> 'subject' = 'public.bc_det' ORDER BY seq LIMIT 1),
           'bloat_cause', 'channel is the tool''s short name');
-SELECT is((SELECT payload::jsonb ->> 'dead_rows_source' FROM bc_det_shadow.notifications
+SELECT is((SELECT payload::jsonb ->> 'dead_rows_source' FROM bc_det_rec.notifications
             WHERE payload::jsonb ->> 'subject' = 'public.bc_det' ORDER BY seq LIMIT 1),
           'estimated', 'and the figures carry the estimate label, because the sample never measures');
 SELECT ok((SELECT (payload::jsonb ? 'dead_pct') AND (payload::jsonb ? 'dead_bytes')
-             FROM bc_det_shadow.notifications
+             FROM bc_det_rec.notifications
             WHERE payload::jsonb ->> 'subject' = 'public.bc_det' ORDER BY seq LIMIT 1),
           'with dead_pct beside dead_bytes, so a reader sees both');
 
 -- ---------------------------------------------------------------- clearing carries the last level
 
 \o /dev/null
-SET search_path = bc_det_shadow, public, pg_catalog;
 -- A first rung above the table's dead bytes: still watched, below the alert threshold, so it clears.
 SELECT bloat_cause_notify_resolved(min_dead_bytes => :b10up) AS cleared \gset
-RESET search_path;
+SELECT pg_temp.collect(:cleared);
 \o
 SELECT is(:cleared::int, 1, 'a watched table below the alert threshold is cleared once');
-SELECT is((SELECT payload::jsonb ->> 'event' FROM bc_det_shadow.notifications
+SELECT is((SELECT payload::jsonb ->> 'event' FROM bc_det_rec.notifications
             WHERE payload::jsonb ->> 'subject' = 'public.bc_det' ORDER BY seq DESC LIMIT 1),
           'cleared', 'with the cleared event');
-SELECT is((SELECT (payload::jsonb ->> 'level')::int FROM bc_det_shadow.notifications
+SELECT is((SELECT (payload::jsonb ->> 'level')::int FROM bc_det_rec.notifications
             WHERE payload::jsonb ->> 'subject' = 'public.bc_det' ORDER BY seq DESC LIMIT 1),
           3, 'carrying the last level the incident reached, 3');
-SELECT ok((SELECT NOT (payload::jsonb ? 'previous_level') FROM bc_det_shadow.notifications
+SELECT ok((SELECT NOT (payload::jsonb ? 'previous_level') FROM bc_det_rec.notifications
             WHERE payload::jsonb ->> 'subject' = 'public.bc_det' ORDER BY seq DESC LIMIT 1),
           'and previous_level absent, not present-and-null: a cleared payload has no escalation');
 SELECT is((SELECT count(*)::int FROM bloat_cause_alert WHERE subject = 'public.bc_det'), 0,
@@ -188,9 +203,8 @@ SELECT pg_temp.wait_until(
 
 \o /dev/null
 SELECT dead_bytes AS g FROM bloat_cause_findings() WHERE relname = 'bc_det_gone' \gset
-SET search_path = bc_det_shadow, public, pg_catalog;
 SELECT bloat_cause_notify(min_dead_bytes => :g) AS gone_onset \gset
-RESET search_path;
+SELECT pg_temp.collect(:gone_onset);
 -- Its counters are reset, so it leaves the findings while it still exists. That is the "dropped
 -- below the floor" case: no longer watched, so no cleared event and the state is kept.
 SELECT pg_stat_reset_single_table_counters('bc_det_gone'::regclass);
@@ -208,9 +222,8 @@ SELECT is(:gone_onset::int, 1, 'the second fixture is an onset too');
 SELECT is((SELECT count(*)::int FROM bloat_cause_findings() WHERE relname = 'bc_det_gone'), 0,
           'its counters are reset, so it has left the findings and is no longer watched');
 \o /dev/null
-SET search_path = bc_det_shadow, public, pg_catalog;
 SELECT bloat_cause_notify_resolved(min_dead_bytes => 1) AS res_gone \gset
-RESET search_path;
+SELECT pg_temp.collect(:res_gone);
 \o
 SELECT is(:res_gone::int, 0,
           'a table that left the sampled set is not cleared: absence of data is not recovery');
@@ -242,9 +255,8 @@ SELECT pg_temp.wait_until(
 
 \o /dev/null
 SELECT dead_bytes AS u FROM bloat_cause_findings() WHERE relname = 'bc_det_unk' \gset
-SET search_path = bc_det_shadow, public, pg_catalog;
 SELECT bloat_cause_notify(min_dead_bytes => :u) AS unk_onset \gset
-RESET search_path;
+SELECT pg_temp.collect(:unk_onset);
 -- The last sample before the reset, recorded as the sampler would record it: 'estimated'. The
 -- instant is pinned so the reset time can be compared with it exactly.
 SELECT set_config('bc_d.u0', statement_timestamp()::text, false);
@@ -272,12 +284,11 @@ SELECT pg_temp.wait_until(
   'the reset time and bc_det_unk finding to be visible');
 
 \o /dev/null
-SET search_path = bc_det_shadow, public, pg_catalog;
 SELECT bloat_cause_notify_resolved(min_dead_bytes => :u * 10) AS res_unk \gset
-RESET search_path;
+SELECT pg_temp.collect(:res_unk);
 \o
 SELECT is(:unk_onset::int, 1, 'the third fixture is an onset too');
-SELECT ok((SELECT (payload::jsonb ->> 'level')::int = 1 FROM bc_det_shadow.notifications
+SELECT ok((SELECT (payload::jsonb ->> 'level')::int = 1 FROM bc_det_rec.notifications
             WHERE payload::jsonb ->> 'subject' = 'public.bc_det_unk'
               AND payload::jsonb ->> 'event' = 'alerting'),
           'and carries level 1 at onset');
@@ -296,9 +307,8 @@ INSERT INTO bloat_cause_history
        (sampled_at, schemaname, relname, dead_rows, dead_pct, dead_bytes, dead_rows_source, stats_reset)
 VALUES (statement_timestamp(), 'public', 'bc_det_unk', NULL, NULL, NULL, 'estimated', true);
 \o
-SET search_path = bc_det_shadow, public, pg_catalog;
 SELECT bloat_cause_notify_resolved(min_dead_bytes => :u * 10) AS res_unk_marker \gset
-RESET search_path;
+SELECT pg_temp.collect(:res_unk_marker);
 \o
 SELECT is(:res_unk_marker::int, 0,
           'a subject whose latest sample is a reset marker is unknown, not cleared');
@@ -343,13 +353,12 @@ SELECT pg_temp.wait_until(
 
 \o /dev/null
 SELECT dead_bytes AS ob FROM bloat_cause_findings() WHERE relname = 'bc_det_over' \gset
-SET search_path = bc_det_shadow, public, pg_catalog;
 SELECT bloat_cause_notify(min_dead_bytes => :ob) AS over_onset \gset
-RESET search_path;
+SELECT pg_temp.collect(:over_onset);
 \o
 SELECT is(:over_onset::int, 1,
           'a table over the threshold right after a reset still alerts: the reset does not suppress');
-SELECT is((SELECT count(*)::int FROM bc_det_shadow.notifications
+SELECT is((SELECT count(*)::int FROM bc_det_rec.notifications
             WHERE payload::jsonb ->> 'subject' = 'public.bc_det_over'
               AND payload::jsonb ->> 'event' = 'alerting'), 1,
           'with one alerting payload for the subject');
@@ -444,12 +453,11 @@ SELECT ok(:nes::int >= 1, 'and the marker sample is counted as not established')
 -- the reset as suppression.
 \o /dev/null
 SELECT dead_bytes AS pb FROM bloat_cause_findings() WHERE relname = 'bc_det_persist' \gset
-SET search_path = bc_det_shadow, public, pg_catalog;
 SELECT bloat_cause_notify(min_dead_bytes => :pb) AS persist_onset \gset
-RESET search_path;
+SELECT pg_temp.collect(:persist_onset);
 \o
 SELECT is(:persist_onset::int, 1, 'a new incident on the table after the reset alerts');
-SELECT is((SELECT count(*)::int FROM bc_det_shadow.notifications
+SELECT is((SELECT count(*)::int FROM bc_det_rec.notifications
             WHERE payload::jsonb ->> 'subject' = 'public.bc_det_persist'
               AND payload::jsonb ->> 'event' = 'alerting'), 1,
           'with one alerting payload for the subject');
@@ -465,6 +473,7 @@ DROP TABLE IF EXISTS bc_det_gone;
 DROP TABLE IF EXISTS bc_det_unk;
 DROP TABLE IF EXISTS bc_det_over;
 DROP TABLE IF EXISTS bc_det_persist;
-DROP SCHEMA IF EXISTS bc_det_shadow CASCADE;
+SELECT dblink_disconnect('bc_det_listen');
+DROP SCHEMA IF EXISTS bc_det_rec CASCADE;
 \o
 SELECT * FROM finish();

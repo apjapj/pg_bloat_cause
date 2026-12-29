@@ -1,5 +1,90 @@
 # pg_bloat_cause changelog
 
+## 0.8.0 (2026-12-29)
+
+Two PostgreSQL 19 features, on every version a line saying when a table's statistics are stale, and
+every function pinned to `search_path = pg_catalog, pg_temp`.
+
+**`bloat_cause_reclaim(schema, table)`: the statement that gives a table's space back.** `VACUUM`
+removes dead rows but keeps the pages. Once the cause is gone, this returns the rewrite that hands the
+space back, with what it costs in a `loses` column, returned and never run:
+
+- PostgreSQL 19: `REPACK (CONCURRENTLY, VERBOSE)` where the table allows it. Reads and writes go on.
+  It is not MVCC-safe, and `loses` says so first: after it commits, a transaction whose snapshot is
+  older sees the table as **empty**. Measured on 19.0: 0 rows of 25,000 for a `REPEATABLE READ`
+  snapshot taken before the repack.
+- PostgreSQL 19, where `CONCURRENTLY` is refused: `REPACK (VERBOSE)`, and `loses` names why (no
+  primary key or replica identity index, deferrable primary key, replica identity FULL or NOTHING,
+  unlogged, materialized view, user catalog table, non-heap access method, `wal_level = minimal`,
+  `max_repack_replication_slots = 0`). Each reason is the server's own check, and each was measured.
+- PostgreSQL 14 to 18: `VACUUM (FULL, VERBOSE)`.
+- No statement while a horizon holder or a lock is the table's primary cause, for a partitioned
+  parent, or on 19 for a table with an invalid index (`REPACK` refuses it; `VACUUM FULL` does not).
+  With a holder in place, `REPACK` kept all 50,000 dead rows in the lab and `REPACK (CONCURRENTLY)`
+  removed them from under the holder, so neither is the next step.
+
+**On PostgreSQL 19 a finding says what autovacuum is doing about the table.** One more line in
+`then`, from `pg_stat_progress_vacuum` (its new `mode` and `started_by` columns) and the new
+`pg_stat_autovacuum_scores`: autovacuum vacuuming it now (for wraparound, aggressively or in
+failsafe mode when it is), a manual `VACUUM` running on it, or queued, with its place among the
+tables due in this database. `cause` and `cause_detail` are not changed by it, so history and the
+NOTIFY payload stay as they were. Measured on 19.0: the progress view named an aggressive
+autovacuum and a manual `VACUUM (FREEZE)`, and the scores view showed a table queued behind a busy
+worker. A role without `pg_read_all_stats` cannot see which table another user's vacuum is on, and
+the queued line says so.
+
+**A finding says when the table's statistics are stale.** One more line in `then`, on every
+supported version: "its statistics are stale" when the rows changed since the last `ANALYZE` are past
+the table's analyze threshold (per-table reloptions honoured), with how long ago it ran, or "its
+statistics have never been gathered" for a table never vacuumed or analyzed. Each names the `ANALYZE`
+to run. It is a fact, not a cause: `VACUUM` updates the row count too, so old statistics do not keep
+dead rows from being removed, but the autovacuum thresholds the sentence quotes are computed from that
+row count. `cause` and `cause_detail` are unchanged. This line changes the committed scenario evidence
+on every major, because several scenarios update tables with autovacuum off and never analyze them.
+
+**Every function pins `search_path = pg_catalog, pg_temp`.** Up to 0.7.2 the functions ran with the
+caller's `search_path`. A caller whose path put a schema other roles can create objects in ahead of
+`pg_catalog` let those roles choose what `current_setting()`, `pg_notify()`, `=` or
+`pg_stat_activity` meant inside the extension, run with the caller's privileges. Now each function
+sets the path itself, and the extension's own objects are reached through its schema, as they already
+were. No function has a SQL-standard body (`BEGIN ATOMIC` or `RETURN`): such a body binds its
+operators, functions and casts when it is created, in the path of whoever runs `CREATE EXTENSION` or
+the update, so a role able to create objects in the extension's schema beforehand could plant `/` or
+`||` there and have every later call run it. `bloat_cause_measure()` calls `pgstattuple` through the schema that extension is installed in. The update script pins the
+functions whose bodies do not otherwise change with `ALTER FUNCTION ... SET`. Measured on 19.0 and 14
+with `scripts/bench-overhead.sh` (50 tables, median of 30 calls, before and after alternated twice in
+one server): no difference in `bloat_cause_text()` or `bloat_cause_findings()` larger than the
+difference between two rounds of the same build. The pin costs no inlining: the only scalar SQL
+function, `bloat_cause_age()`, was never inlined (it is declared `IMMUTABLE` and its body is `STABLE`).
+
+Also in 0.8.0:
+
+- `test/10_reclaim_and_vacuum_state.sql` runs the printed rewrite and checks the table shrinks and
+  keeps its live rows, and holds a slowed `VACUUM` open while it reads the findings. On 14 to 18 it
+  checks that the same running `VACUUM` leaves the sentence unchanged.
+- `test/11_stale_statistics.sql` covers a never-analyzed table, a stale one, a fresh one and a
+  per-table analyze threshold.
+- `test/08_update.sql` now proves the 0.7.2 to 0.8.0 path and the 0.6.0 path through it, and its
+  fingerprint includes each function's SET clauses and SQL-standard body, if any.
+- `test/13_install_plants.sql` plants `/`, `||`, `<`, `%` and `=` look-alikes in the extension's
+  schema before a fresh install and before the 0.7.2 to 0.8.0 update, then checks in `pg_depend` that
+  no extension function is bound to an operator or function outside `pg_catalog`, and that calling
+  them runs none of the plants.
+- `test/12_search_path.sql` plants look-alike functions, operators, catalog and statistics views,
+  `pgstattuple` and the extension's own names in a schema first on the path, calls every function and
+  the view, and requires that all of them run and none of the look-alikes does. It also checks the
+  catalog: every function pinned. `defects/search-path-unpinned` drops the
+  pin from `bloat_cause_findings()` alone and is caught.
+- `scenarios/s7_autovacuum_vs_lock.sh` creates its table with autovacuum off, runs `VACUUM (ANALYZE)`
+  and only then switches autovacuum back on, before its holder takes the lock. An insert-triggered
+  autovacuum could reach the table in that window on a busy host, and now and then set
+  `last_autovacuum` in the baseline query and moved the stale-statistics age. `last_vacuum` is now
+  always set in that evidence.
+- INSTALL.md says why `bloat_cause_age()`, `bloat_cause_holder()`, `bloat_cause_command()` and
+  `bloat_cause_toast()` stay executable by PUBLIC, and how to close them.
+- `test/03_detect.sql` reads the NOTIFY payloads from a second session that LISTENs (dblink) instead of
+  a `pg_notify` planted first on the path, which the pin now stops.
+
 ## 0.7.2 (2026-12-27)
 
 **The statement `bloat_cause_command()` prints can now end a session.** For a holder or lock blocker

@@ -9,7 +9,7 @@ measured (pgstattuple)
  s12_orders: 100000 live rows, 100000 dead rows, 47.07% of the table is dead tuples
 
 what pg_bloat_cause says about s12_orders
- s12_orders: 100000 dead rows (50.0%, estimated), held back by session <PID> (bloat_scen_s12, idle in transaction) for <AGE>. Then: autovacuum is disabled on this table (100000 dead rows against a threshold of 20050); 100000 of 100000 updates were not HOT; on this version an indexed-column update cannot be told from a full page.
+ s12_orders: 100000 dead rows (50.0%, estimated), held back by session <PID> (bloat_scen_s12, idle in transaction) for <AGE>. Then: autovacuum is disabled on this table (100000 dead rows against a threshold of 20050); 100000 of 100000 updates were not HOT; on this version an indexed-column update cannot be told from a full page; its statistics are stale: 100000 rows changed since the last ANALYZE (<AGE> ago), past its analyze threshold of 10050, so the autovacuum thresholds here use an old row count; ANALYZE bloat_scen.s12_orders refreshes them.
 
 evidence: the holder, and the statement for it
  holder pid <PID>
