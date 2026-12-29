@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # vendored from the internal harness/family-section.py; do not edit here.
 # Edit the source there and re-vendor (the internal harness/scripts/vendor-harness.sh).
-# vendored-from: the internal harness@0cf2979
-# vendored-sha256: 477af562589c435ec2be1226192edbb3f152677ccc0a2e7c387e66e59da722fb
+# vendored-from: the internal harness@bbe7890
+# vendored-sha256: df486828cbecde50144faa81d4de04bc857a7e6d519ca542d2ce526e97b7979f
 """family-section.py: write or check the family section of an extension's README.
 
 The section is generated from family.toml (next to this script): the released extensions and the
@@ -13,6 +13,9 @@ question each answers. It sits between two marker comments, so only that block i
   family-section.py --write    rewrite the block, or put one in place of an old hand-written family
                                section, then check
   family-section.py --print    print the block for this extension and exit
+  family-section.py --check --release
+                               the release form of the check (release.sh --prepare runs it): an
+                               extension that is not listed, or has no block, fails
 
 The check fails when:
   - the block differs from what the list generates (the list changed and the README was not rewritten,
@@ -20,6 +23,8 @@ The check fails when:
   - the README has no block although the list is present;
   - the block is present but the list is not (a tree that dropped the list cannot prove the block);
   - this extension is not in the list (it joins the list in the change that prepares its first release);
+    before that, an unlisted extension whose README has no block yet passes with a note, so template
+    work on an extension that is still being built is not blocked; --release removes that allowance;
   - outside the block, a line counts the family ("the three tools", "seven extensions"), which goes
     stale every time the family grows; mark a line that is not about the family with
     <!-- family-section: not-a-count --> to keep it;
@@ -145,12 +150,20 @@ def write(readme, block):
     print(f"  wrote README.md: {how}")
 
 
-def check(readme, block, ext, fam, exts, have_list):
-    problems = []
+def check(readme, block, ext, fam, exts, have_list, release=False):
+    """Return (problems, notes)."""
+    problems, notes = [], []
     lines = readme.read_text().split("\n")
     span = find_block(lines)
+    listed = ({x["name"] for x in exts} | {fam["umbrella"]}) if have_list else set()
+    # Not released yet: no entry in the list and no block. Lint passes with a note; the release check
+    # (--release, run by release.sh --prepare) does not.
+    pending = have_list and ext not in listed and span is None and not release
+    if pending:
+        notes.append(f"{ext} is not in scripts/family.toml and README.md has no family block yet: both are due "
+                     "in the change that prepares its first release (release.sh --prepare fails until then)")
     if span is None:
-        if have_list:
+        if have_list and not pending:
             problems.append("README.md has no family block; run scripts/family-section.py --write")
     else:
         b, e = span
@@ -159,8 +172,7 @@ def check(readme, block, ext, fam, exts, have_list):
         elif "\n".join(lines[b:e + 1]) != block:
             problems.append("the README family block does not match scripts/family.toml; run scripts/family-section.py --write")
     if have_list:
-        listed = {x["name"] for x in exts} | {fam["umbrella"]}
-        if ext not in listed:
+        if ext not in listed and not pending:
             problems.append(f"{ext} is not in scripts/family.toml; it joins the list in its first release change")
         outside = [(i, l) for i, l in enumerate(lines) if not (span and span[0] <= i <= span[1])]
         for i, l in outside:
@@ -175,7 +187,7 @@ def check(readme, block, ext, fam, exts, have_list):
             for name in re.findall(owner + r"/(pg_[A-Za-z0-9_]+)", l):
                 if name not in listed:
                     problems.append(f"README.md:{i + 1}: links {name}, which is not a released extension in scripts/family.toml")
-    return problems
+    return problems, notes
 
 
 def main():
@@ -188,6 +200,8 @@ def main():
     ap.add_argument("--root", type=pathlib.Path, default=here.parent)
     ap.add_argument("--list", type=pathlib.Path, default=here / "family.toml")
     ap.add_argument("--extension")
+    ap.add_argument("--release", action="store_true",
+                    help="with --check: the release form; an unlisted extension or a missing block fails")
     a = ap.parse_args()
 
     ext = a.extension
@@ -214,7 +228,10 @@ def main():
             sys.exit(f"family-section.py: no list at {a.list}")
         write(readme, block)
 
-    problems = check(readme, block, ext, fam, exts, have_list)
+    if a.release and not have_list:
+        print(f"  FAIL  no family list at {a.list}: a release needs scripts/family.toml and the README family block")
+        return 1
+    problems, notes = check(readme, block, ext, fam, exts, have_list, release=a.release)
     if not have_list and find_block(readme.read_text().split("\n")) is None:
         print("  ok    no family list and no family block: nothing to check")
         return 0
@@ -222,6 +239,11 @@ def main():
         for p in problems:
             print(f"  FAIL  {p}")
         return 1
+    if notes:
+        for n in notes:
+            print(f"  note  {n}")
+        print("  ok    the README family section is not due yet")
+        return 0
     print(f"  ok    the README family section matches scripts/family.toml ({len(exts)} released extensions)")
     return 0
 

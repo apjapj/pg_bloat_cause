@@ -1,6 +1,6 @@
---- a/pg_bloat_cause--0.7.2.sql
-+++ b/pg_bloat_cause--0.7.2.sql
-@@ -559,19 +559,16 @@
+--- a/pg_bloat_cause--0.8.0.sql
++++ b/pg_bloat_cause--0.8.0.sql
+@@ -634,19 +634,16 @@
             WHEN 'horizon holder' THEN
               CASE h.kind
                 WHEN 'session'  THEN

@@ -26,8 +26,8 @@ SELECT * FROM bloat_cause_text();
 
 ## Grants for a monitoring role
 
-Nothing is open by default: the view has no grant and the two functions are not executable by PUBLIC,
-the same convention as pg_lock_tree. A monitoring role needs three grants:
+Nothing that answers the question is open by default: the view has no grant and the two functions
+are not executable by PUBLIC, the same convention as pg_lock_tree (four helpers are, see below). A monitoring role needs three grants:
 
 ```sql
 GRANT SELECT ON bloat_cause TO monitoring;
@@ -36,9 +36,26 @@ GRANT EXECUTE ON FUNCTION bloat_cause_findings(interval, bigint),
 GRANT pg_read_all_stats TO monitoring;       -- to see other users' sessions
 ```
 
+`bloat_cause_reclaim()` (0.8.0) is closed the same way. It is for whoever will run the rewrite, not
+for a monitoring role, so grant it only where that is wanted:
+`GRANT EXECUTE ON FUNCTION bloat_cause_reclaim(name, name, interval, bigint) TO dba;` together with
+`bloat_cause_findings()`, which it calls.
+
 **Why EXECUTE as well as SELECT.** PostgreSQL checks a function called inside a view against the role
 *using* the view, not the view's owner, so `SELECT ON bloat_cause` alone still fails on
 `bloat_cause_findings()`.
+
+**Four helpers stay executable by PUBLIC, on purpose.** `bloat_cause_age(interval)`,
+`bloat_cause_holder(interval, bigint)`, `bloat_cause_command(interval, bigint)` and
+`bloat_cause_toast(name, name, bigint)` are not revoked. `bloat_cause_findings()` calls the age, holder
+and TOAST helpers, and PostgreSQL checks a function called from another function against the calling
+role, so revoking them would break the grants above at the first call. All four run with the
+caller's rights (`SECURITY INVOKER`) and with `search_path` pinned, so a role sees only what its own
+privileges let it read: without `pg_read_all_stats`, other users' sessions stay hidden from it
+whichever function it calls. They have been public since before 0.7.2, and monitoring set up since
+then may rely on that, so 0.8.0 does not change it. To close them anyway:
+`REVOKE EXECUTE ON FUNCTION bloat_cause_holder(interval, bigint), bloat_cause_command(interval, bigint), bloat_cause_toast(name, name, bigint) FROM PUBLIC;`
+and grant them back to every role that calls `bloat_cause_findings()`.
 
 **Why `pg_read_all_stats`.** Without it a role sees other users' sessions with `backend_xmin` and
 `xact_start` hidden, so a session holding a table's dead rows back is invisible to it. Measured on

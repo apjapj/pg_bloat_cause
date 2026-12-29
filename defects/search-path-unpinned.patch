@@ -1,0 +1,10 @@
+--- a/pg_bloat_cause--0.8.0.sql
++++ b/pg_bloat_cause--0.8.0.sql
+@@ -92,7 +92,6 @@
+   unknowns          text[]
+ )
+ LANGUAGE plpgsql STABLE
+-SET search_path = pg_catalog, pg_temp
+ AS $fn$
+ DECLARE
+   newpage text := CASE WHEN current_setting('server_version_num')::int >= 160000

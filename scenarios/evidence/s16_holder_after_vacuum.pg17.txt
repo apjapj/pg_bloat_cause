@@ -15,7 +15,7 @@ measured (pgstattuple)
  binds these newer rows. The primary cause is the next one down; the holder is in unknowns.
 
 what pg_bloat_cause says about s16_orders
- s16_orders: 100000 dead rows (50.0%, estimated), autovacuum is disabled on this table (100000 dead rows against a threshold of 20050). Then: 100000 of 100000 updates were not HOT; how many of them because an indexed column changed cannot be told. Not established: session <PID> (bloat_scen_s16, idle in transaction) is present, but whether it holds these rows back is not established: this table has not been vacuumed since it began. Run VACUUM (VERBOSE) on it; "dead but not yet removable" above zero means it does.
+ s16_orders: 100000 dead rows (50.0%, estimated), autovacuum is disabled on this table (100000 dead rows against a threshold of 20050). Then: 100000 of 100000 updates were not HOT; how many of them because an indexed column changed cannot be told; its statistics are stale: 100000 rows changed since the last ANALYZE (<AGE> ago), past its analyze threshold of 10050, so the autovacuum thresholds here use an old row count; ANALYZE bloat_scen.s16_orders refreshes them. Not established: session <PID> (bloat_scen_s16, idle in transaction) is present, but whether it holds these rows back is not established: this table has not been vacuumed since it began. Run VACUUM (VERBOSE) on it; "dead but not yet removable" above zero means it does.
  PASS s16_orders: cause autovacuum disabled, unknowns %bloat_scen_s16%not been vacuumed since it began%
 
 part 2: the finding's instruction, followed

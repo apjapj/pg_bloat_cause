@@ -1,0 +1,16 @@
+--- a/pg_bloat_cause--0.8.0.sql
++++ b/pg_bloat_cause--0.8.0.sql
+@@ -996,11 +996,8 @@
+     FROM @extschema@.bloat_cause_findings(min_holder_age, min_standby_xid_gap) x
+    WHERE x.relid = c.oid;
+ 
+-  IF f.cause = 'horizon holder' THEN
+-    command := NULL;
+-    loses   := format('nothing to run yet: the table is %s. A rewrite now either keeps every dead row the holder may still see (REPACK, VACUUM FULL) or, with REPACK (CONCURRENTLY), removes them under the holder, which then sees rows missing. End the holder first: bloat_cause_command() has the statement', f.cause_detail);
+-    RETURN NEXT;
+-    RETURN;
++  IF false THEN
++    NULL;
+   ELSIF f.cause IN ('lock keeps vacuum off', 'lock blocks anti-wraparound vacuum') THEN
+     command := NULL;
+     loses   := format('nothing to run yet: %s. A rewrite needs a lock that conflicts with it, so it would wait, and every query on the table would queue behind it. Clear the lock first: bloat_cause_command() has the statement', f.cause_detail);

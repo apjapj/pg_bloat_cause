@@ -4,12 +4,13 @@
 
 | Version | Supported | Why |
 |---|---|---|
-| 0.7.2 | **yes** | the current release; `bloat_cause_command()` ends an idle-in-transaction holder instead of printing a cancel that does nothing |
+| 0.8.0 | **yes** | the current release; every function pins `search_path`; adds `bloat_cause_reclaim()` and, on PostgreSQL 19, the vacuum-state line, and a stale-statistics line on every version |
+| 0.7.2 | yes, by updating | `bloat_cause_command()` ends an idle-in-transaction holder instead of printing a cancel that does nothing |
 | 0.7.1 | yes, by updating | the first release on PGXN; no SQL change from 0.7.0 |
 | 0.7.0 | yes, by updating | adds the statistics-based TOAST line and corrects the `min_dead_pct` default to 10 |
 | 0.6.0 | yes, by updating | adds `bloat_cause_context()`, a read-only function from the statistics and catalogs |
 | 0.5.0 | yes, by updating | adds the `holder_query` opt-in; the 0.6.0 path adds one function and changes no existing object |
-| 0.4.1, 0.4.0, 0.3.1, 0.3, 0.2, 0.1 | yes, by updating | `ALTER EXTENSION pg_bloat_cause UPDATE` reaches 0.7.2 through 0.5.0 |
+| 0.4.1, 0.4.0, 0.3.1, 0.3, 0.2, 0.1 | yes, by updating | `ALTER EXTENSION pg_bloat_cause UPDATE` reaches 0.8.0 through 0.5.0 |
 
 Fixes are made on `main` and released as a new version. Released tags are not edited.
 
@@ -48,6 +49,13 @@ of them touches a user table. So the issues that matter most are about privilege
 - anything in the extension writing, locking for longer than a catalog read, or running code as
   another role, for example through an unqualified name and `search_path`;
 - a role with no grants able to call a function: all are revoked from `PUBLIC` by default.
+
+Since 0.8.0 every function sets `search_path = pg_catalog, pg_temp` itself, none has a SQL-standard
+body (which would bind operators in the installer's path), and test/12 and test/13 check both. Up to
+0.7.2 the functions ran with the caller's `search_path`, so a caller whose path put a schema other
+roles can write to ahead of `pg_catalog` could run their objects with the caller's rights. Updating
+to 0.8.0 closes that; until then, keep such schemas off the path of any role that calls the
+extension.
 
 The `holder_query` column, added in 0.5.0, is query text and is therefore untrusted input as well as
 output. It is only written when the session sets `bloat_cause.holder_query` on (off by default), and

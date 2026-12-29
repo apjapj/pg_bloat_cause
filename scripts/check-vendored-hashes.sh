@@ -1,7 +1,7 @@
 # vendored from the internal harness/check-vendored-hashes.sh; do not edit here.
 # Edit the source there and re-vendor (the internal harness/scripts/vendor-harness.sh).
-# vendored-from: the internal harness@16079a9
-# vendored-sha256: 1b2af3c77b53509469e74a12e35f0bbd57971e95c5be258da0cced0896ce2370
+# vendored-from: the internal harness@9288734
+# vendored-sha256: f6e66f2d1d5960be3e89fc0e26467cfa0fdfeef4fc4aef81a6c496730de7f47f
 # check-vendored-hashes.sh: every vendored harness file in this repository must match the sha256 in
 # its own header. The canonical lives in the private internal harness, which this repository's public CI
 # cannot reach, so this is the in-repo half of the sync: a hand edit to a vendored file turns this red
@@ -12,7 +12,8 @@ cd "$(dirname "$0")/.."
 
 bad=""
 for f in scripts/order-rules.sh scripts/check-ci-parity.sh scripts/check-vendored-hashes.sh scripts/docker-guard.sh \
-         scripts/release.sh scripts/pgxn-meta.py scripts/check-internal-refs.sh scripts/check-public-release.sh; do
+         scripts/release.sh scripts/pgxn-meta.py scripts/check-internal-refs.sh scripts/check-public-release.sh scripts/release-folder.sh \
+         scripts/family-section.py scripts/family.toml .forgejo/private-names.txt; do
     [ -e "$f" ] || continue
     declared=$(sed -n 's/^# vendored-sha256: //p' "$f" | head -1)
     if [ -z "$declared" ]; then bad="$bad $f(no hash in header)"; continue; fi

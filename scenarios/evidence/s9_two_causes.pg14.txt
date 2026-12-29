@@ -20,7 +20,7 @@ evidence: both causes
 
 
 what pg_bloat_cause says about s9_orders
- s9_orders: 100000 dead rows (50.0%, estimated), held back by session <PID> (bloat_scen_s9, idle in transaction) for <AGE>. Then: autovacuum is disabled on this table (100000 dead rows against a threshold of 20050); 100000 of 100000 updates were not HOT; on this version an indexed-column update cannot be told from a full page.
+ s9_orders: 100000 dead rows (50.0%, estimated), held back by session <PID> (bloat_scen_s9, idle in transaction) for <AGE>. Then: autovacuum is disabled on this table (100000 dead rows against a threshold of 20050); 100000 of 100000 updates were not HOT; on this version an indexed-column update cannot be told from a full page; its statistics are stale: 100000 rows changed since the last ANALYZE (<AGE> ago), past its analyze threshold of 10050, so the autovacuum thresholds here use an old row count; ANALYZE bloat_scen.s9_orders refreshes them.
  PASS s9_orders: cause horizon holder, then %autovacuum is disabled%
 
 expected cause

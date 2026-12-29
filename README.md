@@ -6,7 +6,7 @@
 **What is keeping dead rows from being cleaned up.** Bloat is a symptom; this tool names the cause.
 
 Part of [pg_incident_watch](https://github.com/apjapj/pg_incident_watch). Pure SQL, `CREATE EXTENSION pg_bloat_cause`, no
-restart, no `shared_preload_libraries`. Status: **0.7.2**, built and tested on
+restart, no `shared_preload_libraries`. Status: **0.8.0**, built and tested on
 PostgreSQL 14 to 19 (19.0). Install and grants:
 [INSTALL.md](INSTALL.md). What changed in each release: [CHANGELOG.md](CHANGELOG.md). Changing
 it or releasing it: [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -21,6 +21,7 @@ pgxn install pg_bloat_cause           # from PGXN; or `sudo make install` from a
 CREATE EXTENSION pg_bloat_cause;
 SELECT * FROM bloat_cause_text();      -- each table's cause, worst first, as one sentence
 SELECT * FROM bloat_cause_command();   -- the statement that removes each cause; returned, never run
+SELECT * FROM bloat_cause_reclaim('public', 'orders');  -- then the rewrite that gives the space back
 SELECT * FROM bloat_cause;             -- the same findings as columns
 ```
 
@@ -96,7 +97,11 @@ Every finding carries the same parts, which is what makes it a family member:
   reach an idle session); `pg_drop_replication_slot()` for an abandoned slot, but only
   as a command to read, never as a default; `ROLLBACK PREPARED` for an orphan; an `ALTER TABLE ... SET
   (autovacuum_...)` or `fillfactor` change. `VACUUM` itself is offered only after the cause is gone,
-  because before then it removes nothing.
+  because before then it removes nothing. Getting the space back is a separate step,
+  `bloat_cause_reclaim()`: on PostgreSQL 19 `REPACK (CONCURRENTLY)` where the table allows it, with
+  its old-snapshot caveat (a transaction with an older snapshot sees the table as empty), and
+  `VACUUM FULL` before 19. On 19 a finding also says whether autovacuum is on the table now, in
+  which mode, or queued.
 - **Detect**: `NOTIFY` on the `bloat_cause` channel, once at onset, again when materially worse, once
   when cleared, in the shared payload format.
 - **Review**: sampled history of horizon holders and per-table dead-row counts, so "the table doubled

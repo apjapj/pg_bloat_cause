@@ -21,6 +21,7 @@ exception, and they write only this extension's own tables (`bloat_cause_history
 | `bloat_cause_holder(age, gap)` | You want the horizon holders themselves, structured, without any table's finding attached. |
 | `bloat_cause_command(age, gap)` | You want the statement that clears the primary cause. Returned as text, never run. |
 | `bloat_cause_context(schema, table)` | You want one table's autovacuum context: last run, counts, dead rows, reloptions and resolved thresholds. |
+| `bloat_cause_reclaim(schema, table, age, gap)` | The cause is gone and you want the table's space back: the rewrite statement for this version and table, with what it costs. Returned as text, never run. |
 | `bloat_cause_toast(schema, table)` | You want the TOAST line for one parent, estimated from the TOAST statistics, with its own autovacuum setting. |
 
 ## `bloat_cause` (view)
@@ -40,7 +41,7 @@ rows and at least one cause, ordered by dead bytes descending.
 | `cause` | `text` | The primary cause, as [ranking.md](ranking.md) decides it. |
 | `cause_detail` | `text` | One sentence naming the cause, with the holder or the lock named in it. |
 | `cause_since` | `timestamptz` | When the primary cause began, where that is visible. NULL where it is not, which is the standby case. |
-| `then` | `text[]` | The secondary causes, in ranking order. |
+| `then` | `text[]` | The secondary causes, in ranking order, then facts that are not causes: stale statistics, the TOAST line and, on PostgreSQL 19, what autovacuum is doing about the table now (below). |
 | `unknowns` | `text[]` | Causes present but not established, and always a note when the caller lacks `pg_read_all_stats`. |
 
 ## Partitioned tables
@@ -194,6 +195,88 @@ Counts are cumulative since the last `pg_stat_reset()` or crash recovery, like t
 come from. The function is closed like the other readers; a role sees the table only when its own
 privileges allow it.
 
+## Stale statistics (0.8.0, every version)
+
+A finding's `then` says when the table's statistics are stale:
+
+- `its statistics are stale: 2000 rows changed since the last ANALYZE (3 days ago), past its analyze
+  threshold of 450, ...; ANALYZE s.t refreshes them`: `n_mod_since_analyze` is past the analyze
+  threshold (`autovacuum_analyze_threshold` plus `autovacuum_analyze_scale_factor` times `reltuples`,
+  per-table reloptions first), with the later of `last_analyze` and `last_autoanalyze`.
+- `its statistics have never been gathered, ...`: `reltuples` is below 0, which on 14 and later means
+  the table has never been vacuumed or analyzed.
+
+It is never a cause. `VACUUM` updates `reltuples` as well, so old statistics do not keep dead rows
+from being removed; what they do is make the autovacuum thresholds in the sentence, which are
+computed from `reltuples`, rest on an old row count. It is never in `cause_detail` either.
+
+## What autovacuum is doing now (PostgreSQL 19)
+
+On PostgreSQL 19 a finding's `then` can carry one more line, read from two views that are new in
+19 or new in shape there. Before 19 the line is never added, and every sentence is what 0.7.2 wrote.
+
+| Line | When | Read from |
+| --- | --- | --- |
+| `autovacuum is vacuuming it now, for 3 min (scanning heap)` | an autovacuum worker is on the table | `pg_stat_progress_vacuum`: `started_by = 'autovacuum'` |
+| `autovacuum is vacuuming it now to prevent wraparound, ...` | the worker was started for wraparound | `started_by = 'autovacuum_wraparound'` |
+| `a manual VACUUM is running on it now, ...` | someone ran `VACUUM` on it | `started_by = 'manual'` |
+| `..., in aggressive mode, ...` / `..., in failsafe mode (...)` | the vacuum is aggressive (freezing) or in failsafe | `mode` |
+| `queued for autovacuum, 2 of 5 tables due in this database (score 29.70)` | autovacuum would vacuum it and nothing is on it yet | `pg_stat_autovacuum_scores`: `do_vacuum`, ranked by `score` among the tables with `do_vacuum` or `do_analyze` |
+
+A running vacuum on a table whose cause is a horizon holder adds "it cannot remove these rows while
+the holder stays". The line is in `then`, never in `cause_detail`, because `cause_detail` is in the
+NOTIFY payload and a line that changes every sample would not belong there; the cause itself is
+never changed by it.
+
+Two limits, both measured on 19.0. A role without `pg_read_all_stats` sees another user's vacuum in
+`pg_stat_progress_vacuum` with `relid`, `mode` and `started_by` NULL, so for that role a table being
+vacuumed reads as queued, and the queued line says the role cannot tell. And the PostgreSQL
+documentation says the scores view computes the scores from current statistics, which may differ
+from what a worker saw when it built its list, so "queued" is the server's current opinion, not a
+promise of the order.
+
+## `bloat_cause_reclaim(schema name, table name, min_holder_age interval DEFAULT '1 minute', min_standby_xid_gap bigint DEFAULT 1000)`
+
+The statement that gives one table's space back, returned and never run, with what running it
+costs. `VACUUM` removes dead rows but keeps the pages; giving them back to the operating system
+takes a rewrite. One row; `42P01` when the name matches no ordinary table, materialized view or
+partitioned table.
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `schemaname`, `relname` | `name` | The relation. |
+| `command` | `text` | The statement, or NULL when there is nothing to run yet. |
+| `loses` | `text` | What running it costs, or why there is no statement. |
+
+Which statement:
+
+| Server and table | `command` |
+| --- | --- |
+| PostgreSQL 19, table allows CONCURRENTLY | `REPACK (CONCURRENTLY, VERBOSE) schema.table;` |
+| PostgreSQL 19, it does not | `REPACK (VERBOSE) schema.table;`, and `loses` names the reason: no primary key or replica identity index, a deferrable primary key, replica identity FULL or NOTHING, an unlogged table, a materialized view, a user catalog table, a non-heap access method, `wal_level = minimal`, or `max_repack_replication_slots = 0` |
+| PostgreSQL 14 to 18 | `VACUUM (FULL, VERBOSE) schema.table;` |
+| Primary cause is a horizon holder or a lock | NULL: remove the cause first, with `bloat_cause_command()` |
+| A partitioned parent | NULL: ask for each partition |
+| PostgreSQL 19, an invalid index on the table | NULL: `REPACK` refuses the table until the index is dropped or rebuilt |
+
+**REPACK (CONCURRENTLY) is not MVCC-safe**, and `loses` says so first. After it commits, a
+transaction whose snapshot was taken before the commit, including one taken while it ran, sees the
+table as **empty**. Measured on 19.0: a `REPEATABLE READ` transaction that took its snapshot before
+the repack and first read the table after it counted 0 rows of 25,000. A transaction that had
+already read the table holds a lock the final swap needs, so the repack waits for it instead (also
+measured). Run it when no long `REPEATABLE READ` or `SERIALIZABLE` transaction, `pg_dump` or report
+may read the table.
+
+Why no statement while a holder is the cause, measured on 19.0 with a session holding an xid:
+`REPACK` kept all 50,000 dead rows it was asked to remove, because the holder may still see them,
+and `REPACK (CONCURRENTLY)` removed every one, which is the old-snapshot hazard applied to the
+holder. Neither is the right next step; ending the holder is.
+
+`min_holder_age` and `min_standby_xid_gap` go to `bloat_cause_findings()` to decide the cause. The
+function is closed like the other readers, and a role needs `EXECUTE` on `bloat_cause_findings()` as
+well. `test/10_reclaim_and_vacuum_state.sql` runs the printed statement and checks that the table
+shrinks and keeps its live rows.
+
 ## `bloat_cause_toast(schema name, table name, parent_dead_bytes bigint DEFAULT NULL)`
 
 The TOAST line for one parent, from `pg_stat_all_tables` and `pg_class`. It does not read the table
@@ -279,3 +362,16 @@ See [INSTALL.md](../INSTALL.md) for the exact grants. In short: `SELECT` on the 
 `EXECUTE` on the functions, and `pg_read_all_stats` so that other users' sessions are
 visible. Without the last one, a session holding the horizon is simply absent and every row
 carries a note saying so, rather than the finding being wrong in silence.
+
+## search_path (0.8.0)
+
+Every function runs with `search_path = pg_catalog, pg_temp`, set on the function, and reaches the
+extension's own objects through its schema. The caller's `search_path` does not change what a body
+calls or reads: a schema placed ahead of `pg_catalog` cannot substitute its own `current_setting()`,
+`pg_notify()`, `=` operator or statistics view. No function has a SQL-standard body, which would bind
+its operators in the installer's path at `CREATE EXTENSION` time; test/13 plants operators in the
+extension's schema before the install and the update and checks nothing binds to them.
+`bloat_cause_measure()` calls `pgstattuple` through the
+schema that extension is installed in, read from `pg_extension`, so it works wherever `pgstattuple`
+was installed, whether or not that schema is on anyone's path. test/12 plants look-alikes of all of
+these first on the path and requires that none of them runs.

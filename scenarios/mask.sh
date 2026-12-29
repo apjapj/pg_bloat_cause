@@ -67,6 +67,13 @@ MASKS=(
   's/^(  pg_attribute DETAIL: +)[0-9]+ dead row versions/\1<N> dead row versions/'
   # The same on 14, whose VACUUM VERBOSE reports the catalog's counts on an INFO line instead.
   's/^(  pg_attribute INFO: +table "pg_attribute": found )[0-9]+ removable, [0-9]+ nonremovable row versions in [0-9]+ out of [0-9]+ pages/\1<N> removable, <N> nonremovable row versions in <N> out of <N> pages/'
+  # PostgreSQL 19's queued line (0.8.0): the autovacuum score and the table's place in the queue
+  # depend on every other table in the database, which the other scenarios leave behind in
+  # whatever state their timing left them. The words stay; the two positions and the score go.
+  's/, [0-9]+ of [0-9]+ tables due in this database \(score [0-9.]+\)/, <N> of <M> tables due in this database (score <SCORE>)/g'
+  # The stale-statistics line (0.8.0) says how long ago the last ANALYZE ran, which is the time the
+  # scenario took to get there. The row counts and the threshold stay: they are the fixture's.
+  's/since the last ANALYZE \([0-9]+(s| min| h [0-9]{2} min| days) ago\)/since the last ANALYZE (<AGE> ago)/g'
 )
 
 mask_capture() {

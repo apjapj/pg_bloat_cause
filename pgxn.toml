@@ -26,6 +26,7 @@ directory = [".github", "ci", "defects", "scenarios", "scripts", "test"]
 file = [
   "CONTRIBUTING.md",
   "docs/design.md",
+  "docs/how-it-was-built.md",
   "docs/detect.md",
   "docs/holder-query.md",
   "docs/index-and-toast.md",
