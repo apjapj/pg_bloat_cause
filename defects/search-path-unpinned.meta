@@ -1,0 +1,10 @@
+id=search-path-unpinned
+class=unsafe-advice
+found=2026-12-28, in the family security audit (functions ran with the caller's search_path; recorded before release)
+fixed=0.8.0
+test=test/12_search_path.sql
+detail=Up to 0.7.2 no function set search_path, so a schema the caller put ahead of pg_catalog chose
+       what current_setting(), pg_notify(), = and the statistics views meant inside the extension,
+       running with the caller's privileges. The patch drops the SET clause from
+       bloat_cause_findings() alone; test/12 plants look-alikes first on the path, calls every
+       function, and requires that none of them ran and that the catalog shows every function pinned.

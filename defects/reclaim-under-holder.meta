@@ -1,0 +1,9 @@
+id=reclaim-under-holder
+class=unsafe-advice
+found=2026-12-28, while measuring REPACK on PostgreSQL 19.0 with an xid holder open (recorded before release)
+fixed=0.8.0
+test=test/10_reclaim_and_vacuum_state.sql
+detail=bloat_cause_reclaim() printed a rewrite while a horizon holder was the table's cause. On 19.0
+       REPACK then kept all 50,000 dead rows and REPACK (CONCURRENTLY) removed them from under the
+       holder, so the statement either did nothing or caused the old-snapshot hazard. test/10 holds
+       a transaction with an xid open and requires command to be NULL.

@@ -1,0 +1,5 @@
+# pg_bloat_cause extension
+comment = 'Why dead rows are not being cleaned up, per table, ranked'
+default_version = '0.8.0'
+relocatable = false
+trusted = false

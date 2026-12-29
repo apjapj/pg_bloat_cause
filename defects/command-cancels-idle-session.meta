@@ -1,0 +1,10 @@
+id=command-cancels-idle-session
+class=wrong-remedy
+found=2026-12-27, tested against the released 0.7.1 on PostgreSQL 14.25 and 19.0
+fixed=0.7.2
+test=test/09_command_frees_horizon.sql
+detail=bloat_cause_command() printed pg_cancel_backend(pid) for every session holder and lock
+       blocker. A cancel reaches only a running query, so for a session idle in transaction it
+       returned true and changed nothing: the session kept its xid and VACUUM kept leaving the
+       dead rows. test/09 runs the printed statement and then checks that VACUUM removes the rows,
+       so a cancel for an idle session fails it.

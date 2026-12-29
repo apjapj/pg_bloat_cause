@@ -1,0 +1,22 @@
+--- a/pg_bloat_cause--0.8.0.sql
++++ b/pg_bloat_cause--0.8.0.sql
+@@ -55,17 +55,14 @@
+ CREATE FUNCTION @extschema@.bloat_cause_age(i interval)
+ RETURNS text
+ LANGUAGE sql IMMUTABLE
+-SET search_path = pg_catalog, pg_temp
+-AS $$
+-  SELECT CASE
++RETURN CASE
+     WHEN i IS NULL THEN NULL
+     WHEN i < interval '1 minute' THEN extract(epoch FROM i)::int || 's'
+     WHEN i < interval '1 hour'   THEN floor(extract(epoch FROM i) / 60)::int || ' min'
+     WHEN i < interval '2 days'   THEN floor(extract(epoch FROM i) / 3600)::int || ' h '
+                                       || lpad((floor(extract(epoch FROM i) / 60)::int % 60)::text, 2, '0') || ' min'
+     ELSE floor(extract(epoch FROM i) / 86400)::int || ' days'
+-  END
+-$$;
++  END;
+ 
+ -- The findings. One row per table with dead rows and at least one cause, secondary cause or unknown.
+ --
