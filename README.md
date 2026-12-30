@@ -5,6 +5,8 @@
 
 **What is keeping dead rows from being cleaned up.** Bloat is a symptom; this tool names the cause.
 
+![Terminal output of pg_bloat_cause on PostgreSQL 18: orders is 44% dead rows because an idle-in-transaction session holds the cleanup horizon; bloat_cause_command() prints pg_terminate_backend with what it loses, and after it VACUUM leaves 0 dead rows.](https://github.com/apjapj/pg_incident_watch/raw/main/images/pg_bloat_cause.png)
+
 Part of [pg_incident_watch](https://github.com/apjapj/pg_incident_watch). Pure SQL, `CREATE EXTENSION pg_bloat_cause`, no
 restart, no `shared_preload_libraries`. Status: **0.8.0**, built and tested on
 PostgreSQL 14 to 19 (19.0). Install and grants:
